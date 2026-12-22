@@ -1,6 +1,9 @@
 import { Line } from "react-chartjs-2";
+import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend } from "chart.js";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
 
 function ViolationFrequency({ allData }) {
     const [lineChartData, setLineChartData] = useState(null);

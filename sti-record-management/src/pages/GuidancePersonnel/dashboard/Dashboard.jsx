@@ -1,4 +1,4 @@
-import { useEffect, useState, useContext } from "react";
+import { useEffect, useMemo, useState, useContext } from "react";
 import axios from "axios";
 import { AuthContext } from "../../../AuthProvider.jsx";
 
@@ -16,7 +16,6 @@ const App = () => {
     const [isLoading, setIsLoading] = useState(true);
     const [allData, setAllData] = useState([]);
     const [slipData, setSlipData] = useState([]);
-    const [leaderboardData, setLeaderboardData] = useState([]);
     const [schoolYear, setSchoolYear] = useState("");
     const [availableYears, setAvailableYears] = useState([]);
     const [counters, setCounters] = useState({
@@ -69,11 +68,8 @@ const App = () => {
     }, [authData?.isGuest]);
 
 
-    useEffect(() => {
-        if (!allData.length || !schoolYear) {
-            setLeaderboardData([]);
-            return;
-        }
+    const leaderboardData = useMemo(() => {
+        if (!allData.length || !schoolYear) return [];
         const violationCounts = {};
         allData
             .filter((entry) => entry.schoolYear === schoolYear)
@@ -81,11 +77,9 @@ const App = () => {
                 if (!violationCounts[sid]) violationCounts[sid] = { sid, name, section, violations: 0 };
                 violationCounts[sid].violations += 1;
             });
-        setLeaderboardData(
-            Object.values(violationCounts)
-                .sort((a, b) => b.violations - a.violations)
-                .slice(0, 10)
-        );
+        return Object.values(violationCounts)
+            .sort((a, b) => b.violations - a.violations)
+            .slice(0, 10);
     }, [allData, schoolYear]);
 
     // 🔹 Determine urgency levels based on NEW thresholds

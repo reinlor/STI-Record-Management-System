@@ -15,8 +15,6 @@ import {
 } from "chart.js";
 import { ArrowLeft, RefreshCw, BarChart2, Download, ChevronLeft, ChevronRight } from "lucide-react";
 import LoadingDots from "../../../../component/Loading";
-import jsPDF from "jspdf";
-import html2canvas from "html2canvas-pro"; // Use html2canvas-pro to support oklch colors
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
@@ -82,18 +80,22 @@ export default function WellnessSummary({ onBack }) {
         // Wait for render
         await new Promise((resolve) => setTimeout(resolve, 100));
 
-        html2canvas(element, { scale: 2, useCORS: true }).then((canvas) => {
+        try {
+            const [{ default: jsPDF }, { default: html2canvas }] = await Promise.all([
+                import("jspdf"),
+                import("html2canvas-pro"),
+            ]);
+            const canvas = await html2canvas(element, { scale: 2, useCORS: true });
             const imgData = canvas.toDataURL("image/png");
             const pdf = new jsPDF("p", "mm", "a4");
             const pdfWidth = pdf.internal.pageSize.getWidth();
             const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
             pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
             pdf.save(`${detail.surveyName}_summary.pdf`);
-
-            // Restore expanded state
+        } finally {
             setExpandedQuestion(originalExpanded);
-        });
-        setIsExporting(false)
+            setIsExporting(false);
+        }
     };
 
     const getPaginatedResponses = (question) => {
