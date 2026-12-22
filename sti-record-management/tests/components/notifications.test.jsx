@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import axios from "axios";
 import NotificationIcon from "../../src/component/NotificationIcon.jsx";
@@ -11,9 +11,37 @@ import { AuthContext } from "../../src/AuthProvider.jsx";
 
 const student = { user: { uid: "s-1", role: "Student" }, role: "Student", uid: "s-1", isAuthenticated: true, loading: false };
 const renderStudent = (node) => render(<AuthContext.Provider value={{ authData: student }}><MemoryRouter>{node}</MemoryRouter></AuthContext.Provider>);
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
 
 describe("student notifications", () => {
+  it("prevents overlapping polls, skips hidden ticks, refreshes on focus, and cleans up", async () => {
+    vi.useFakeTimers();
+    let resolveFirst;
+    const first = new Promise((resolve) => { resolveFirst = resolve; });
+    vi.mocked(axios.get).mockReturnValueOnce(first).mockResolvedValue({ data: { notifications: [] } });
+    const set = vi.spyOn(globalThis, "setInterval");
+    const clear = vi.spyOn(globalThis, "clearInterval");
+    const view = renderStudent(<NotificationIcon />);
+    const poll = set.mock.calls.find(([, delay]) => delay === 60000)?.[0];
+    expect(poll).toBeTypeOf("function");
+    await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    await act(async () => { resolveFirst({ data: { notifications: [] } }); await first; });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await Promise.resolve(); });
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    view.unmount();
+    poll();
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    expect(clear).toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
   it("loads the self notification endpoint and clears polling on unmount", async () => {
     const clear = vi.spyOn(globalThis, "clearInterval");
     const set = vi.spyOn(globalThis, "setInterval");

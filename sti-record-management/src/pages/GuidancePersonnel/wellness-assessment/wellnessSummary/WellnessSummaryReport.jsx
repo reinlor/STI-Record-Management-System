@@ -1,6 +1,6 @@
 // client/src/wellnessSummary/WellnessSummaryReport.jsx
 
-import React, { useEffect, useState, useContext } from "react";
+import React, { useEffect, useState, useContext, useRef, useCallback } from "react";
 import axios from "axios";
 import { AuthContext } from "../../../../AuthProvider.jsx";
 import { Bar } from "react-chartjs-2";
@@ -32,6 +32,9 @@ export default function WellnessSummary({ onBack }) {
     const [error, setError] = useState(null);
     const [isExporting, setIsExporting] = useState(false)
     const [aiInterpretations, setAiInterpretations] = useState({});
+    const detailRequestRef = useRef({ id: 0, controller: null });
+    const aiRequestKeysRef = useRef(new Set());
+    const exportInFlightRef = useRef(false);
 
     const fetchSummaries = async () => {
         setLoading(true);
@@ -48,39 +51,66 @@ export default function WellnessSummary({ onBack }) {
     };
 
     const fetchDetail = async (surveyName) => {
+        detailRequestRef.current.controller?.abort();
+        const controller = new AbortController();
+        const requestId = detailRequestRef.current.id + 1;
+        detailRequestRef.current = { id: requestId, controller };
+        setSelected(surveyName);
+        setDetail(null);
+        setRawResponses([]);
+        setAiInterpretations({});
+        aiRequestKeysRef.current.clear();
         setLoadingDetail(true);
         setError(null);
         setExpandedQuestion(null);
-        setRawResponses([]);
         setCurrentPage(1);
         try {
-            const res = await axios.get(`/summary/get/${encodeURIComponent(surveyName)}`);
+            const res = await axios.get(`/summary/get/${encodeURIComponent(surveyName)}`, { signal: controller.signal });
+            if (detailRequestRef.current.id !== requestId) return;
             setDetail(res.data);
-            setSelected(surveyName);
 
             // Fetch raw responses (assuming new endpoint /summary/getRaw/:surveyName)
-            const rawRes = await axios.get(`/summary/getRaw/${encodeURIComponent(surveyName)}`);
+            const rawRes = await axios.get(`/summary/getRaw/${encodeURIComponent(surveyName)}`, { signal: controller.signal });
+            if (detailRequestRef.current.id !== requestId) return;
             setRawResponses(rawRes.data.responses || []);
         } catch (err) {
-            console.error(err);
-            setError("Failed to load survey details");
+            if (detailRequestRef.current.id === requestId && err?.code !== "ERR_CANCELED" && err?.name !== "CanceledError") {
+                console.error(err);
+                setError("Failed to load survey details");
+            }
         } finally {
-            setLoadingDetail(false);
+            if (detailRequestRef.current.id === requestId) setLoadingDetail(false);
         }
     };
 
+    const clearSurveyDetail = () => {
+        detailRequestRef.current.id += 1;
+        detailRequestRef.current.controller?.abort();
+        detailRequestRef.current.controller = null;
+        setSelected(null);
+        setDetail(null);
+        setRawResponses([]);
+        setAiInterpretations({});
+        aiRequestKeysRef.current.clear();
+        setLoadingDetail(false);
+    };
+
+    useEffect(() => () => {
+        detailRequestRef.current.id += 1;
+        detailRequestRef.current.controller?.abort();
+    }, []);
+
     const downloadPDF = async () => {
+        if (exportInFlightRef.current) return;
+        exportInFlightRef.current = true;
         setIsExporting(true);
+        setError(null);
         const element = document.getElementById("survey-detail");
-        if (!element) return setIsExporting(false);
-
         const originalExpanded = expandedQuestion;
-        setExpandedQuestion(null);
-
-        // Wait for render
-        await new Promise((resolve) => setTimeout(resolve, 100));
-
         try {
+            if (!element) throw new Error("Survey details are unavailable for PDF export.");
+            setExpandedQuestion(null);
+            await new Promise((resolve) => setTimeout(resolve, 100));
             const [{ default: jsPDF }, { default: html2canvas }] = await Promise.all([
                 import("jspdf"),
                 import("html2canvas-pro"),
@@ -92,8 +122,12 @@ export default function WellnessSummary({ onBack }) {
             const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
             pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
             pdf.save(`${detail.surveyName}_summary.pdf`);
+        } catch (err) {
+            console.error("Failed to export wellness summary PDF:", err);
+            setError("Failed to export PDF. Please try again.");
         } finally {
             setExpandedQuestion(originalExpanded);
+            exportInFlightRef.current = false;
             setIsExporting(false);
         }
     };
@@ -133,17 +167,27 @@ export default function WellnessSummary({ onBack }) {
         fetchSummaries();
     }, []);
 
-    const fetchAIInterpretation = async (question, stats) => {
+    const fetchAIInterpretation = useCallback(async (question, stats) => {
+        const surveyName = detail?.surveyName;
+        const requestId = detailRequestRef.current.id;
+        const requestKey = `${surveyName}:${question}`;
+        if (aiRequestKeysRef.current.has(requestKey)) return;
+        aiRequestKeysRef.current.add(requestKey);
         try {
             const res = await axios.post("/api/gemini/interpret", {
                 question,
                 stats,
             });
-            setAiInterpretations(prev => ({ ...prev, [question]: res.data.interpretation }));
-        } catch (err) {
-            setAiInterpretations(prev => ({ ...prev, [question]: "AI interpretation unavailable." }));
+            if (detailRequestRef.current.id === requestId && selected === surveyName) {
+                setAiInterpretations(prev => ({ ...prev, [question]: res.data.interpretation }));
+            }
+        } catch {
+            aiRequestKeysRef.current.delete(requestKey);
+            if (detailRequestRef.current.id === requestId && selected === surveyName) {
+                setAiInterpretations(prev => ({ ...prev, [question]: "AI interpretation unavailable." }));
+            }
         }
-    };
+    }, [detail?.surveyName, selected]);
 
     useEffect(() => {
         if (detail?.questions && !authData?.isGuest) {
@@ -153,7 +197,7 @@ export default function WellnessSummary({ onBack }) {
                 }
             });
         }
-    }, [detail, authData?.isGuest]);
+    }, [detail, authData?.isGuest, selected, aiInterpretations, fetchAIInterpretation]);
 
     return (
         <div className="bg-gray-100 h-full">
@@ -226,10 +270,7 @@ export default function WellnessSummary({ onBack }) {
                             <div className="flex gap-3">
                                 <button
                                     className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gray-200 hover:bg-gray-300 transition cursor-pointer"
-                                    onClick={() => {
-                                        setSelected(null);
-                                        setDetail(null);
-                                    }}
+                                    onClick={clearSurveyDetail}
                                 >
                                     <ArrowLeft className="w-4 h-4" /> Back to List
                                 </button>

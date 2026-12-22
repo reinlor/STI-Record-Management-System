@@ -1,14 +1,15 @@
 import React, { useState, useRef, useEffect, useContext } from "react";
 import { Bell, ClipboardList, FilePen, FilePlus } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
 import { AuthContext } from "../AuthProvider.jsx";
+import { getSharedNotificationRequest } from "../notificationRequests.js";
 
 const GuidanceNotificationIcon = () => {
   const { authData } = useContext(AuthContext) || { authData: {} };
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const dropdownRef = useRef(null);
+  const inFlightRef = useRef(false);
   const navigate = useNavigate();
 
   const today = new Date();
@@ -38,22 +39,31 @@ const GuidanceNotificationIcon = () => {
 
   useEffect(() => {
     let active = true;
-    const fetchNotifications = async () => {
+    const fetchNotifications = async (force = false) => {
+      if (!active || inFlightRef.current || (!force && document.visibilityState === "hidden")) return;
+      inFlightRef.current = true;
       try {
-        const response = await axios.get("/notifications/guidance");
+        const response = await getSharedNotificationRequest("/notifications/guidance");
         if (active) setNotifications(response.data?.notifications || []);
       } catch (error) {
-        console.error("Error fetching guidance notifications:", error);
-        if (active) setNotifications([]);
+        if (active && error?.code !== "ERR_CANCELED" && error?.name !== "CanceledError") {
+          console.error("Error fetching guidance notifications:", error);
+          setNotifications([]);
+        }
+      } finally {
+        inFlightRef.current = false;
       }
     };
-    void fetchNotifications();
-    const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchNotifications(); }, 60000);
+    void fetchNotifications(true);
+    const interval = authData?.isGuest ? null : setInterval(() => { void fetchNotifications(); }, 60000);
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") void fetchNotifications(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
       if (interval) clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [authData?.isGuest]);
+  }, [authData?.isGuest, authData?.uid, authData?.user?.uid]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {

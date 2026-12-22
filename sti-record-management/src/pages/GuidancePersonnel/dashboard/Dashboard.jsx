@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useContext } from "react";
+import { useEffect, useMemo, useState, useContext, useRef } from "react";
 import axios from "axios";
 import { AuthContext } from "../../../AuthProvider.jsx";
 
@@ -18,6 +18,7 @@ const App = () => {
     const [slipData, setSlipData] = useState([]);
     const [schoolYear, setSchoolYear] = useState("");
     const [availableYears, setAvailableYears] = useState([]);
+    const inFlightRef = useRef(false);
     const [counters, setCounters] = useState({
         students: 0,
         cases: 0,
@@ -30,18 +31,22 @@ const App = () => {
             onGoingCases: 0,
         },
     });
+    const requestGenerationRef = useRef(0);
 
     // 🔹 Listen to chartData collection (studentCase + slip-n-pass)
     useEffect(() => {
         setIsLoading(true);
         let active = true;
-        const fetchDashboard = async () => {
+        const generation = ++requestGenerationRef.current;
+        const fetchDashboard = async (force = false) => {
+            if (!active || inFlightRef.current || (!force && document.visibilityState === "hidden")) return;
+            inFlightRef.current = true;
             try {
                 const [chartsResponse, countersResponse] = await Promise.all([
                     axios.get("/chartData/retrieve"),
                     axios.get("/chartData/counters"),
                 ]);
-                if (!active) return;
+                if (!active || generation !== requestGenerationRef.current) return;
                 const charts = Array.isArray(chartsResponse.data) ? chartsResponse.data : [];
                 const caseData = charts.find((item) => item.id === "studentCase")?.data;
                 const requestData = charts.find((item) => item.id === "slip-n-pass")?.data;
@@ -54,18 +59,23 @@ const App = () => {
                 setSchoolYear((current) => current || years[0] || "");
                 setCounters((current) => ({ ...current, ...(countersResponse.data || {}) }));
             } catch (error) {
-                if (active) console.error("Error fetching guidance dashboard:", error);
+                if (active && generation === requestGenerationRef.current) console.error("Error fetching guidance dashboard:", error);
             } finally {
-                if (active) setIsLoading(false);
+                inFlightRef.current = false;
+                if (active && generation === requestGenerationRef.current) setIsLoading(false);
             }
         };
-        void fetchDashboard();
-        const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchDashboard(); }, 60000);
+        void fetchDashboard(true);
+        const interval = authData?.isGuest ? null : setInterval(() => { void fetchDashboard(); }, 60000);
+        const onVisibilityChange = () => { if (document.visibilityState === "visible") void fetchDashboard(); };
+        document.addEventListener("visibilitychange", onVisibilityChange);
         return () => {
             active = false;
             if (interval) clearInterval(interval);
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+            requestGenerationRef.current += 1;
         };
-    }, [authData?.isGuest]);
+    }, [authData?.isGuest, authData?.uid, authData?.user?.uid]);
 
 
     const leaderboardData = useMemo(() => {

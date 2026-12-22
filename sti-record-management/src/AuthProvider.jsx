@@ -2,6 +2,7 @@ import React, { createContext, useState, useEffect, useRef, useCallback } from "
 import { signOut, onAuthStateChanged, onIdTokenChanged, browserLocalPersistence, setPersistence } from "firebase/auth";
 import { auth, initializeFirebase } from "./firebaseClient";
 import axios from "axios";
+import { getSharedNotificationRequest } from "./notificationRequests.js";
 import { useNavigate } from "react-router-dom";
 import { useLocation } from "react-router-dom";
 import { clearGuestState, readGuestState, resolveGuestUser, setGuestState } from "./demo/guestState";
@@ -37,6 +38,8 @@ const AuthProvider = ({ children }) => {
   const activityTimer = useRef(null);
   const toastRef = useRef({ show: false, message: "", type: "", notif: null });
   const toastTimerRef = useRef(null);
+  const notificationTimersRef = useRef(new Set());
+  const notificationPollInFlightRef = useRef(false);
   const lastReadOnlyToastRef = useRef(0);
   const requestIdRef = useRef(0);
   const loginSeqRef = useRef(0);
@@ -351,6 +354,16 @@ const AuthProvider = ({ children }) => {
     if (authData.isGuest || (authData.role !== "Admin" && authData.role !== "Super Admin")) return;
     let previousIds = null;
     let active = true;
+    const notificationTimers = notificationTimersRef.current;
+    const audioPlayers = new Set();
+    const schedule = (callback, delay) => {
+      const timer = setTimeout(() => {
+        notificationTimers.delete(timer);
+        if (active) callback();
+      }, delay);
+      notificationTimers.add(timer);
+      return timer;
+    };
 
     const showToastQueue = (() => {
       const queue = [];
@@ -362,6 +375,7 @@ const AuthProvider = ({ children }) => {
         showing = true;
         const notif = queue.shift();
 
+        if (!active) return;
         setToast({
           show: true,
           message: `${notif.from}: ${notif.subject}`,
@@ -369,12 +383,15 @@ const AuthProvider = ({ children }) => {
           notif,
         });
 
-        new Audio("/notification-sound.mp3").play().catch(() => { });
+        const audio = new Audio("/notification-sound.mp3");
+        audioPlayers.add(audio);
+        audio.play().catch(() => { });
 
-        setTimeout(() => {
+        schedule(() => {
           setToast({ show: false, message: "", type: "", notif: null });
           showing = false;
-          setTimeout(process, delay);
+          audioPlayers.delete(audio);
+          schedule(process, delay);
         }, 4000);
       };
 
@@ -384,9 +401,11 @@ const AuthProvider = ({ children }) => {
       };
     })();
 
-    const pollNotifications = async () => {
+    const pollNotifications = async (force = false) => {
+      if (!active || notificationPollInFlightRef.current || (!force && document.visibilityState === "hidden")) return;
+      notificationPollInFlightRef.current = true;
       try {
-        const response = await axios.get("/notifications/guidance");
+        const response = await getSharedNotificationRequest("/notifications/guidance");
         if (!active) return;
         const notifications = response.data?.notifications || [];
         const currentIds = new Set(
@@ -400,17 +419,27 @@ const AuthProvider = ({ children }) => {
         previousIds = currentIds;
       } catch (error) {
         console.error("Error fetching guidance notifications:", error);
+      } finally {
+        notificationPollInFlightRef.current = false;
       }
     };
 
-    void pollNotifications();
-    const interval = setInterval(() => { if (document.visibilityState !== "hidden") void pollNotifications(); }, 60000);
+    void pollNotifications(true);
+    const interval = authData.isGuest ? null : setInterval(() => { void pollNotifications(); }, 60000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void pollNotifications();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       active = false;
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      notificationTimers.forEach(clearTimeout);
+      notificationTimers.clear();
+      audioPlayers.forEach((audio) => { audio.pause(); audioPlayers.delete(audio); });
     };
-  }, [authData.role, authData.isGuest]);
+  }, [authData.role, authData.uid, authData.user?.uid, authData.isGuest]);
 
   const handleToastClick = () => {
     if (!toast.notif) return;

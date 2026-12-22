@@ -11,6 +11,7 @@ const NotificationIcon = ({ setSelected }) => {
   const role = (authData?.user?.role || 'student').toLowerCase();
 
   const dropdownRef = useRef(null);
+  const inFlightRef = useRef(false);
 
   const unreadCount = notifications.filter((notif) => !notif.isRead).length;
 
@@ -45,22 +46,31 @@ const NotificationIcon = ({ setSelected }) => {
   useEffect(() => {
     if (!uid) return;
     let active = true;
-    const fetchNotifications = async () => {
+    const fetchNotifications = async (force = false) => {
+      if (!active || inFlightRef.current || (!force && document.visibilityState === "hidden")) return;
+      inFlightRef.current = true;
       try {
         const response = await axios.get("/notifications/self");
         if (active) setNotifications(response.data?.notifications || []);
       } catch (error) {
-        console.error("Error fetching notifications:", error);
-        if (active) setNotifications([]);
+        if (active && error?.code !== "ERR_CANCELED" && error?.name !== "CanceledError") {
+          console.error("Error fetching notifications:", error);
+          setNotifications([]);
+        }
+      } finally {
+        inFlightRef.current = false;
       }
     };
-    void fetchNotifications();
-    const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchNotifications(); }, 60000);
+    void fetchNotifications(true);
+    const interval = authData?.isGuest ? null : setInterval(() => { void fetchNotifications(); }, 60000);
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") void fetchNotifications(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
       if (interval) clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [uid, role]);
+  }, [uid, role, authData?.isGuest]);
 
   const parseToDate = (val) => {
     if (!val) return null;
