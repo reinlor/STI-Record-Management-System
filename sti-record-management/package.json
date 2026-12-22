@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest",
-    "test:rules:unit": "vitest run tests/firestore.rules.test.js",
+    "test:rules:unit": "vitest run --config tests/rules/vitest.config.js tests/rules/firestore.rules.test.js",
     "test:rules": "firebase emulators:exec --only firestore --project demo-record-management-rules \"npm run test:rules:unit\""
   },
   "dependencies": {
