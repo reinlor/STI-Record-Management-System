@@ -6,6 +6,7 @@ const {
 const { getChartDataCollection } = require("../models/chartDataModel");
 const { getNotificationCollection } = require("../models/notificationModel.js");
 const { getContentManagementCollection } = require("../models/contentManagementModel.js");
+const { getUserCollection } = require("../models/userModel");
 const cloudinary = require("../../../config/cloudinary.js");
 
 
@@ -65,6 +66,10 @@ const addIncident = async (req, res) => {
 
     const attachmentUrls = [];
 
+    const ownerSnapshot = await getUserCollection().doc(req.user.uid).get();
+    if (!ownerSnapshot.exists) return res.status(403).json({ error: "Insufficient permissions" });
+    const owner = ownerSnapshot.data();
+
     for (const file of req.files) {
       const result = await cloudinary.uploader.upload(file.path, {
         folder: "incident_reports",
@@ -79,6 +84,8 @@ const addIncident = async (req, res) => {
       .map((field) => [field, req.body[field]]));
     const incidentData = {
       ...allowedInput,
+      name: owner.displayName || owner.name || req.user.name || req.user.uid,
+      email: owner.email || req.user.email,
       sid: req.user.uid,
       attachmentUrl: attachmentUrls,
       status: "Pending",

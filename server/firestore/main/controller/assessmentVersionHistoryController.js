@@ -13,7 +13,7 @@ const addVersion = async (req, res) => {
         const { error, value } = versionSchema.validate(req.body, { abortEarly: false });
         if (error) return res.status(400).json({ error: "Invalid assessment version data" });
         const newVersion = { ...value, createdAt: new Date().toISOString() };
-        await getAssessmentVersionCollection().doc(String(Date.now())).set(newVersion);
+  await getAssessmentVersionCollection().add(newVersion);
         return res.status(201).json(newVersion);
     } catch (error) {
         return res.status(500).json({ error: "Failed to save assessment version" });

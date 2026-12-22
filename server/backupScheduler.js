@@ -57,7 +57,7 @@ function armFor(nextBackup, schedule, updatedAt) {
         backupTimer = setTimeout(() => { backupTimer = null; void rescheduleBackup(); }, 60 * 60 * 1000);
       } else {
         logger.error("Scheduled backup error:", error.message);
-        await rescheduleBackup();
+        backupTimer = setTimeout(() => { backupTimer = null; void rescheduleBackup(); }, RETRY_DELAY_MS);
       }
     }
   }, delay);

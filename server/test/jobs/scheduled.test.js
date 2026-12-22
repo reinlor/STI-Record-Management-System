@@ -210,6 +210,36 @@ test("backup scheduler retries transient schedule-read failures after a bounded 
   }
 });
 
+test("backup scheduler delays a thrown non-quota failure before reloading the deadline", async () => {
+  const schedulerPath = path.resolve(__dirname, "../../backupScheduler.js");
+  const oldTimeout = global.setTimeout; const oldClear = global.clearTimeout; const oldEnabled = process.env.ENABLE_CRON;
+  const timers = []; let reads = 0; let backupCalls = 0;
+  global.setTimeout = (callback, delay) => { const timer = { callback, delay, cleared: false }; timers.push(timer); return timer; };
+  global.clearTimeout = (timer) => { if (timer) timer.cleared = true; };
+  process.env.ENABLE_CRON = "true";
+  const scheduler = require(schedulerPath);
+  scheduler.configureForTests({
+    dbProvider: () => ({ collection: () => ({ doc: () => ({ get: async () => { reads++; return { exists: true, data: () => ({ schedule: "daily", nextBackup: "2000-01-01T00:00:00.000Z", updatedAt: `revision-${reads}` }) }; } }) }) }),
+    runBackup: async () => { backupCalls++; throw Object.assign(new Error("transient backup failure"), { code: "UNAVAILABLE" }); },
+    logger: { warn() {}, error() {} },
+  });
+  try {
+    await scheduler.initializeBackupScheduler();
+    assert.equal(reads, 1);
+    await timers[0].callback();
+    assert.equal(backupCalls, 1);
+    assert.equal(reads, 1);
+    assert.equal(timers.at(-1).delay, scheduler.RETRY_DELAY_MS);
+    await timers.at(-1).callback();
+    assert.equal(reads, 2);
+    assert.ok(timers.at(-1).delay >= 0);
+  } finally {
+    scheduler.stopBackupScheduler(); global.setTimeout = oldTimeout; global.clearTimeout = oldClear;
+    if (oldEnabled === undefined) delete process.env.ENABLE_CRON; else process.env.ENABLE_CRON = oldEnabled;
+    delete require.cache[schedulerPath];
+  }
+});
+
 test("server registers no cron jobs and performs no schedule read when cron is unset or false", () => {
   const serverPath = path.resolve(__dirname, "../../server.js");
   const oldEnabled = process.env.ENABLE_CRON; let cronRegistrations = 0; let scheduleReads = 0; let schedulerStarts = 0;

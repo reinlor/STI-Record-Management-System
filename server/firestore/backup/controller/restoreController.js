@@ -294,24 +294,24 @@ exports.restoreBackup = async (req, res) => {
     if (skippedLegacySettings) console.warn("Skipped legacy backupSettings artifacts during restore", { count: skippedLegacySettings });
 
     let skippedRoleOverwrites = 0;
-    for (const op of operations) {
-      if (op.collectionName !== "users") continue;
-      const live = await db.collection("users").doc(op.id).get();
-      if (live.exists && Object.prototype.hasOwnProperty.call(live.data() || {}, "role")) {
-        op.data = { ...op.data, role: live.data().role };
-        skippedRoleOverwrites += 1;
-      }
-    }
 
     // Commit sequentially in bounded chunks (<= BATCH_LIMIT writes per batch).
     for (let i = 0; i < operations.length; i += BATCH_LIMIT) {
       const chunk = operations.slice(i, i + BATCH_LIMIT);
-      const batch = db.batch();
-      for (const op of chunk) {
-        const docRef = db.collection(op.collectionName).doc(op.id);
-        batch.set(docRef, op.data);
-      }
-      await batch.commit();
+      await db.runTransaction(async (tx) => {
+        const writes = [];
+        for (const op of chunk) {
+          const docRef = db.collection(op.collectionName).doc(op.id);
+          const live = op.collectionName === "users" ? await tx.get(docRef) : null;
+          let data = op.data;
+          if (live?.exists && Object.prototype.hasOwnProperty.call(live.data() || {}, "role")) {
+            data = { ...data, role: live.data().role };
+            skippedRoleOverwrites += 1;
+          }
+          writes.push([docRef, data]);
+        }
+        for (const [ref, data] of writes) tx.set(ref, data);
+      });
     }
 
     await db.collection("backupLogs").add({

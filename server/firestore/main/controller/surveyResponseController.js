@@ -20,14 +20,17 @@ const createSubmitSurvey = ({ getSurvey = getAssessmentExamCollection, getRespon
     if (typeof studentId !== "string" || !studentId) return res.status(403).json({ error: "Student identity is unavailable" });
     if (Object.prototype.hasOwnProperty.call(body, "studentId") && body.studentId !== studentId) return res.status(403).json({ error: "Student identity mismatch" });
 
-    if (typeof surveyName !== "string" || !surveyName || surveyName.length > 120) return res.status(400).json({ error: "surveyName is required" });
+  if (typeof surveyName !== "string" || !surveyName) return res.status(400).json({ error: "surveyName is required" });
     if (!Array.isArray(responses) || responses.length === 0)
       return res.status(400).json({ error: "responses (array) is required" });
-    if (responses.length > 200 || responses.some((response) => !response || typeof response !== "object" || Array.isArray(response))) return res.status(400).json({ error: "Invalid survey responses" });
+  if (responses.some((response) => !response || typeof response !== "object" || Array.isArray(response))) return res.status(400).json({ error: "Invalid survey responses" });
 
     const surveyDoc = await getSurvey().doc("assessmentForm").get();
     const survey = surveyDoc.data()?.surveys?.[surveyName];
     if (!survey || survey.isReleased !== true) return res.status(400).json({ error: "Survey is unavailable" });
+    if (Array.isArray(survey.questions) && responses.length !== survey.questions.length) {
+      return res.status(400).json({ error: "Response count must match the survey question count" });
+    }
 
     // ✅ Check if student already submitted this survey
     const responseId = crypto.createHash("sha256").update(JSON.stringify([surveyName, studentId])).digest("hex");

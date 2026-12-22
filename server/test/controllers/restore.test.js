@@ -41,6 +41,9 @@ async function withRestoreController(options, run) {
     failDriveError: options.failDriveError || null,
     driveHeaders: options.driveHeaders || {},
     drivePayload: options.drivePayload ?? JSON.stringify({ students: [] }),
+    beforeUserRead: options.beforeUserRead,
+    downgradeBetweenReadAndWrite: Boolean(options.downgradeBetweenReadAndWrite),
+    transactionRetries: 0,
   };
 
   const db = {
@@ -97,6 +100,40 @@ async function withRestoreController(options, run) {
           }
         },
       };
+    },
+    async runTransaction(callback) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const ops = [];
+        state.activeCommits++;
+        state.maxConcurrency = Math.max(state.maxConcurrency, state.activeCommits);
+        try {
+          const result = await callback({
+            async get(ref) {
+              if (ref.collection === "users" && state.beforeUserRead) state.beforeUserRead(state, ref.id);
+              const data = ref.collection === "users" ? { ...state.liveUsers[ref.id] } : undefined;
+              return { exists: Boolean(data), data: () => data || {} };
+            },
+            set(ref, data) {
+              if (ref.collection === "users" && state.downgradeBetweenReadAndWrite && state.transactionRetries === 0) {
+                state.liveUsers[ref.id].role = "Student";
+                state.transactionRetries++;
+                throw Object.assign(new Error("simulated transaction conflict"), { code: "SIMULATED_CONFLICT" });
+              }
+              ops.push({ collection: ref.collection, id: ref.id, data });
+            },
+          });
+          state.batchSizes.push(ops.length);
+          if (state.failBatchCommit && ops.length) {
+            const err = new Error("C:\\secret\\internal\\provider-commit-failure");
+            err.code = "internal";
+            throw err;
+          }
+          state.writes.push(...ops);
+          return result;
+        } catch (error) {
+          if (error.code !== "SIMULATED_CONFLICT" || attempt === 2) throw error;
+        } finally { state.activeCommits--; }
+      }
     },
   };
 
@@ -265,6 +302,20 @@ test("restore preserves roles on existing live users and reports skipped overwri
     assert.equal(state.writes.find((write) => write.id === "existing-user").data.role, "Super Admin");
     assert.equal(state.writes.find((write) => write.id === "existing-user").data.displayName, "Snapshot");
     assert.equal(state.writes.find((write) => write.id === "new-user").data.role, "Teacher");
+  });
+});
+
+test("restore preserves a concurrent role downgrade between transaction read and write", async () => {
+  await withRestoreController({
+    liveUsers: { "moving-user": { role: "Admin", displayName: "Live" } },
+    downgradeBetweenReadAndWrite: true,
+    drivePayload: JSON.stringify({ users: [{ id: "moving-user", data: { role: "Super Admin", displayName: "Snapshot" } }] }),
+  }, async ({ controller, state }) => {
+    const res = response();
+    await controller.restoreBackup(request(), res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(state.writes[0].data.role, "Student");
+    assert.equal(state.transactionRetries, 1);
   });
 });
 

@@ -36,7 +36,7 @@ test("assessment survey controller returns only released surveys to Students", a
 test("assessment version controller rejects unknown fields and writes only validated values", async () => {
   let stored;
   const controller = loadWithMocks("firestore/main/controller/assessmentVersionHistoryController.js", {
-    "../models/assessmentVersionHistory.model": { getAssessmentVersionCollection: () => ({ doc: () => ({ set: async (value) => { stored = value; } }) }) },
+    "../models/assessmentVersionHistory.model": { getAssessmentVersionCollection: () => ({ add: async (value) => { stored = value; return { id: "generated-id" }; } }) },
   });
   const rejected = response();
   await controller.addVersion(request({ body: { version: "v1", isSuperAdmin: true } }), rejected);
@@ -63,16 +63,19 @@ test("student incident controller derives owner UID and ignores non-allowed fiel
     "../models/chartDataModel": { getChartDataCollection: () => noopCollection },
     "../models/notificationModel.js": { getNotificationCollection: () => noopCollection },
     "../models/contentManagementModel.js": { getContentManagementCollection: () => noopCollection },
+    "../models/userModel": { getUserCollection: () => ({ doc: () => ({ get: async () => ({ exists: true, data: () => ({ displayName: "Trusted Student", email: "trusted@example.edu" }) }) }) }) },
     "../../../config/cloudinary.js": { uploader: { upload: async () => ({ secure_url: "https://cdn.example/file", public_id: "file" }), destroy: async () => {} } },
     "firebase-admin/firestore": { FieldValue: {}, Timestamp: { fromDate: (value) => value } },
   });
   const res = response();
   await controller.addIncident(request({
     user: { uid: "student-1", role: "Student" }, files: [{ path: "file" }],
-    body: { sid: "student-1", name: "Student", program: "BS", section: "A", email: "s@example.edu", typeOfSlip: "Incident", dateOfIncident: "2026-01-01", incidentTime: "10:00", locationOfIncident: "Hall", personInvolved: "Unknown", narrativeReport: "Report", actionTaken: "None", remarks: "No remarks", status: "Approved", role: "Admin", processedBy: "spoof", extra: "discard" },
+    body: { sid: "student-1", name: "Spoofed Student", program: "BS", section: "A", email: "spoof@example.edu", typeOfSlip: "Incident", dateOfIncident: "2026-01-01", incidentTime: "10:00", locationOfIncident: "Hall", personInvolved: "Unknown", narrativeReport: "Report", actionTaken: "None", remarks: "No remarks", status: "Approved", role: "Admin", processedBy: "spoof", extra: "discard" },
   }), res);
   assert.equal(res.statusCode, 201);
   assert.equal(stored.sid, "student-1");
+  assert.equal(stored.name, "Trusted Student");
+  assert.equal(stored.email, "trusted@example.edu");
   assert.equal(stored.status, "Pending");
   assert.equal(stored.role, undefined);
   assert.equal(stored.processedBy, undefined);

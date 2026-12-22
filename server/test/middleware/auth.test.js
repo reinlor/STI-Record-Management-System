@@ -90,6 +90,27 @@ test("role lookups cache for 60 seconds, expire, and still verify every token", 
   } finally { Date.now = originalNow; }
 });
 
+test("fresh token lookup sees a downgrade after the role cache expires", async () => {
+  let now = 20_000;
+  let role = "Admin";
+  let reads = 0;
+  const originalNow = Date.now;
+  Date.now = () => now;
+  const db = { collection: () => ({ doc: () => ({ get: async () => { reads++; return { exists: true, data: () => ({ role }) }; } }) }) };
+  const auth = loadAuth({ auth: () => fakeAuth({ token: { uid: "changing-user", role: "Super Admin" } }), firestore: () => db });
+  try {
+    const first = request({ headers: { authorization: "Bearer token" } });
+    await auth(first, response(), () => {});
+    assert.equal(first.user.role, "Admin");
+    role = "Student";
+    now += 60_001;
+    const freshToken = request({ headers: { authorization: "Bearer token" } });
+    await auth(freshToken, response(), () => {});
+    assert.equal(freshToken.user.role, "Student");
+    assert.equal(reads, 2);
+  } finally { Date.now = originalNow; }
+});
+
 test("missing roles and lookup failures are not cached", async () => {
   let reads = 0;
   const db = { collection: () => ({ doc: () => ({ get: async () => { reads++; if (reads === 1) return { exists: false }; throw new Error("offline"); } }) }) };

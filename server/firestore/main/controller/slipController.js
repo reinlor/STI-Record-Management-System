@@ -306,7 +306,7 @@ const updateSlipStatus = async (req, res) => {
   const role = req.user.role;
 
   const statusSchema = Joi.object({
-    status: Joi.string().valid("Approved", "Denied", "In Progress", "Denied", "Cancelled", "Inactive", "Resolved").required(),
+    status: Joi.string().valid("Approved", "Denied", "Rejected", "In Progress", "Cancelled", "Inactive", "Resolved").required(),
     remarks: Joi.string().required(),
     pickUpDate: Joi.string().optional().empty(''),
   });

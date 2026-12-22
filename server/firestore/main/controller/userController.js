@@ -210,6 +210,11 @@ const deleteUser = async (req, res) => {
       return res.status(404).send({ error: "User not found" });
     }
 
+    const targetRole = userDoc.data()?.role;
+    if (!canAssignRole(req.user?.role, targetRole)) {
+      return res.status(403).json({ error: "Insufficient permissions" });
+    }
+
     const { uid } = userDoc.data();
 
     if (!uid) {

@@ -218,6 +218,11 @@ test("email accepts fixed templates only; reset delivery uses generated internal
   await handler({ body: { to: "student@dasmarinas.sti.edu.ph", template: "requestStatus", name: "Student", recordType: "Absent Slip", status: "Approved" } }, ok);
   assert.equal(ok.statusCode, 200);
   assert.equal(sent.subject, "Your Absent Slip request has been Approved");
+  for (const status of ["Denied", "Rejected"]) {
+    const statusResponse = recorder();
+    await handler({ body: { to: "student@dasmarinas.sti.edu.ph", template: "requestStatus", name: "Student", recordType: "Absent Slip", status } }, statusResponse);
+    assert.equal(statusResponse.statusCode, 200);
+  }
   assert.equal(sent.text.includes("relay"), false);
   for (const template of ["toString", "constructor", "__proto__", null]) {
     const invalid = recorder();
@@ -242,6 +247,27 @@ test("email accepts fixed templates only; reset delivery uses generated internal
   await longReset({ body: { email: `${"a".repeat(245)}@example.edu` } }, longRes);
   assert.equal(longRes.statusCode, 200);
   assert.equal(generated, 0);
+});
+
+test("incident report status email verifies legacy recipient against the owner's user document", async () => {
+  const sent = [];
+  const handler = createSendEmail(async (message) => sent.push(message), {
+    getIncidentReportCollection: () => ({ doc: () => ({ get: async () => ({ exists: true, data: () => ({ sid: "owner-1", email: "legacy-spoof@dasmarinas.sti.edu.ph" }) }) }) }),
+    getUserCollection: () => ({ doc: () => ({ get: async () => ({ exists: true, data: () => ({ email: "owner@dasmarinas.sti.edu.ph" }) }) }) }),
+  });
+  const mismatched = recorder();
+  await handler({ body: { reportId: "report-1", to: "legacy-spoof@dasmarinas.sti.edu.ph", template: "requestStatus", name: "Student", recordType: "Incident Report", status: "Denied" } }, mismatched);
+  assert.equal(mismatched.statusCode, 403);
+  assert.equal(sent.length, 0);
+
+  const valid = recorder();
+  await handler({ body: { reportId: "report-1", to: "owner@dasmarinas.sti.edu.ph", template: "requestStatus", name: "Student", recordType: "Incident Report", status: "Denied" } }, valid);
+  assert.equal(valid.statusCode, 200);
+  assert.equal(sent[0].to, "owner@dasmarinas.sti.edu.ph");
+
+  const guidance = recorder();
+  await createSendEmail(async () => {})({ body: { to: "guidance@dasmarinas.sti.edu.ph", template: "referralStatus", name: "Student", recordType: "Referral", status: "Approved" } }, guidance);
+  assert.equal(guidance.statusCode, 200);
 });
 
 test("survey rejects mismatched identity, unavailable survey, and duplicate submission", async () => {
@@ -288,6 +314,27 @@ test("survey rejects mismatched identity, unavailable survey, and duplicate subm
   const concurrent = [recorder(), recorder()];
   const results = await Promise.all(concurrent.map((res) => submit(request, res).then(() => res.statusCode)));
   assert.deepEqual(results.sort(), [201, 409]);
+});
+
+test("survey accepts 121-character names and complete legacy surveys above 200 questions", async () => {
+  const questions = Array.from({ length: 225 }, (_, i) => ({ question: `Question ${i}` }));
+  let saved;
+  const submit = createSubmitSurvey({
+    getSurvey: () => ({ doc: () => ({ get: async () => ({ data: () => ({ surveys: { ["s".repeat(121)]: { isReleased: true, questions } } }) }) }) }),
+    getResponses: () => ({ doc: () => ({ id: "response-id" }) }),
+    firestore: () => ({ runTransaction: async (fn) => fn({ get: async () => ({ exists: false }), create: (_ref, payload) => { saved = payload; } }) }),
+  });
+  const surveyName = "s".repeat(121);
+  const valid = recorder();
+  await submit({ user: { uid: "student-1", role: "Student" }, body: { surveyName, responses: questions.map((q) => ({ question: q.question, selectedAnswer: "A" })) } }, valid);
+  assert.equal(valid.statusCode, 201);
+  assert.equal(saved.responses.length, 225);
+
+  for (const responses of [[], questions.slice(1).map((q) => ({ question: q.question, selectedAnswer: "A" })), [...questions.map((q) => ({ question: q.question, selectedAnswer: "A" })), { question: "extra", selectedAnswer: "A" }]]) {
+    const invalid = recorder();
+    await submit({ user: { uid: "student-2", role: "Student" }, body: { surveyName, responses } }, invalid);
+    assert.equal(invalid.statusCode, 400);
+  }
 });
 
 test("referral notification uses the validated referredBy fallback", async () => {

@@ -114,6 +114,25 @@ test("deleteUser removes both Firebase Auth user and Firestore user document", a
   assert.deepEqual(authCalls.deleted, ["target"]);
 });
 
+test("deleteUser rejects privileged targets before revocation or deletion and permits allowed targets", async () => {
+  const { controller, docs, authCalls } = loadUserController();
+  docs.set("admin-target", { uid: "admin-target", role: "Admin" });
+  const denied = response();
+  await controller.deleteUser({ user: { uid: "ordinary-admin", role: "Admin" }, params: { id: "admin-target" } }, denied);
+  assert.equal(denied.statusCode, 403);
+  assert.deepEqual(authCalls.revoked, []);
+  assert.deepEqual(authCalls.deleted, []);
+  assert.equal(docs.has("admin-target"), true);
+
+  docs.set("teacher-target", { uid: "teacher-target", role: "Teacher" });
+  const permitted = response();
+  await controller.deleteUser({ user: { uid: "ordinary-admin", role: "Admin" }, params: { id: "teacher-target" } }, permitted);
+  assert.equal(permitted.statusCode, 200);
+  assert.deepEqual(authCalls.revoked, ["teacher-target"]);
+  assert.deepEqual(authCalls.deleted, ["teacher-target"]);
+  assert.equal(docs.has("teacher-target"), false);
+});
+
 test("login profile lookup returns only the authenticated user's own document", async () => {
   const { controller, docs } = loadUserController();
   docs.set("student-1", { uid: "student-1", role: "Student", displayName: "Student One" });

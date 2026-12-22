@@ -200,12 +200,17 @@ exports.runBackup = async (scheduleInfo = null) => {
         if (output && !output.writableFinished && !output.destroyed) output.destroy();
         if (output && !output.closed) await streamClosed;
         if (tempPath && fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-        await db.runTransaction(async (tx) => {
-            const lock = await tx.get(LOCK_REF);
-            if (lock.exists && lock.data().ownerId === ownerId) {
-                tx.delete(LOCK_REF);
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+            try {
+                await db.runTransaction(async (tx) => {
+                    const lock = await tx.get(LOCK_REF);
+                    if (lock.exists && lock.data().ownerId === ownerId) tx.delete(LOCK_REF);
+                });
+                break;
+            } catch (releaseError) {
+                if (attempt === 3) console.error("Backup lock release failed after retries", { attempts: attempt, code: releaseError.code || "unknown" });
             }
-        });
+        }
     }
 };
 
