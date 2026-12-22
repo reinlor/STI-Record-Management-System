@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useRef } from "react";
+import React, { createContext, useState, useEffect, useRef, useCallback } from "react";
 import { signOut, onAuthStateChanged, onIdTokenChanged, browserLocalPersistence, setPersistence } from "firebase/auth";
 import { auth } from "./firebaseClient";
 import axios from "axios";
@@ -7,139 +7,234 @@ import { useNavigate } from "react-router-dom";
 export const AuthContext = createContext(null);
 const SESSION_TIMEOUT = 100 * 60 * 1000;
 
+const EMPTY_AUTH_STATE = {
+  user: null,
+  role: null,
+  uid: null,
+  displayName: null,
+  isAuthenticated: false,
+  loading: false,
+  error: null,
+};
+
 const AuthProvider = ({ children }) => {
   const [authData, setAuthData] = useState({
-    user: null,
-    role: null,
-    uid: null,
-    displayName: null,
-    isAuthenticated: false,
+    ...EMPTY_AUTH_STATE,
     loading: true,
   });
 
   const [toast, setToast] = useState({ show: false, message: "", type: "", notif: null });
   const [showTimeoutModal, setShowTimeoutModal] = useState(false);
   const activityTimer = useRef(null);
+  const requestIdRef = useRef(0);
+  const loginSeqRef = useRef(0);
+  const inFlightProfileRef = useRef(null);
+  const authenticatedUidRef = useRef(null);
+  const activeRef = useRef(true);
   const navigate = useNavigate();
 
-  const resetInactivityTimer = () => {
+  const resetInactivityTimer = useCallback(() => {
     clearTimeout(activityTimer.current);
     activityTimer.current = setTimeout(() => {
       setShowTimeoutModal(true);
       logout();
     }, SESSION_TIMEOUT);
-  };
+  }, []);
 
-  const setupActivityListeners = () => {
+  const setupActivityListeners = useCallback(() => {
     ["mousemove", "keydown", "click", "scroll"].forEach((e) =>
       window.addEventListener(e, resetInactivityTimer)
     );
     resetInactivityTimer();
-  };
+  }, [resetInactivityTimer]);
 
-  const cleanupActivityListeners = () => {
+  const cleanupActivityListeners = useCallback(() => {
     ["mousemove", "keydown", "click", "scroll"].forEach((e) =>
       window.removeEventListener(e, resetInactivityTimer)
     );
     clearTimeout(activityTimer.current);
-  };
+  }, [resetInactivityTimer]);
+
+  const clearAuthError = useCallback(() => {
+    loginSeqRef.current = requestIdRef.current;
+    setAuthData((prev) => (prev.error ? { ...prev, error: null } : prev));
+  }, []);
+
+  const refreshUserProfile = useCallback(async (firebaseUser, options = {}) => {
+    const {
+      surfaceError = false,
+      skipIfAuthenticated = false,
+      reuseInFlight = false,
+      source = surfaceError ? "login" : "background",
+    } = options;
+
+    if (!firebaseUser) {
+      requestIdRef.current += 1;
+      inFlightProfileRef.current = null;
+      authenticatedUidRef.current = null;
+      delete axios.defaults.headers.common["Authorization"];
+      if (activeRef.current) {
+        setAuthData({ ...EMPTY_AUTH_STATE });
+      }
+      cleanupActivityListeners();
+      return null;
+    }
+
+    const uid = firebaseUser.uid;
+    if (skipIfAuthenticated && authenticatedUidRef.current === uid) {
+      return null;
+    }
+
+    const currentInFlight = inFlightProfileRef.current;
+    if (currentInFlight && currentInFlight.uid === uid) {
+      const canReuse = reuseInFlight || currentInFlight.seq > loginSeqRef.current;
+      if (canReuse) {
+        try {
+          return await currentInFlight.promise;
+        } catch (error) {
+          if (surfaceError) throw error;
+          return null;
+        }
+      }
+    }
+
+    const requestId = ++requestIdRef.current;
+    const promise = (async () => {
+      try {
+        const token = await firebaseUser.getIdToken();
+        if (!activeRef.current || requestId !== requestIdRef.current) return null;
+        axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
+
+        const res = await axios.get("/user/me", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!activeRef.current || requestId !== requestIdRef.current) return null;
+
+        const userInfo = res.data?.user;
+        if (!userInfo || !userInfo.role) {
+          const profileError = new Error("Unable to load your account profile.");
+          profileError.isProfileError = true;
+          throw profileError;
+        }
+
+        authenticatedUidRef.current = uid;
+        setAuthData({
+          user: userInfo,
+          role: userInfo.role,
+          uid: userInfo.uid || uid,
+          displayName: userInfo.displayName,
+          isAuthenticated: true,
+          loading: false,
+          error: null,
+        });
+        setupActivityListeners();
+        return userInfo;
+      } catch (error) {
+        if (!activeRef.current || requestId !== requestIdRef.current) {
+          if (surfaceError) throw error;
+          return null;
+        }
+
+        authenticatedUidRef.current = null;
+        delete axios.defaults.headers.common["Authorization"];
+        cleanupActivityListeners();
+
+        const message =
+          error.response?.data?.error ||
+          (error.isProfileError ? error.message : null) ||
+          "Unable to load your account. Please sign in again.";
+
+        setAuthData({
+          ...EMPTY_AUTH_STATE,
+          error: surfaceError ? message : null,
+        });
+
+        if (surfaceError) {
+          const profileError = error.response ? error : Object.assign(new Error(message), { isProfileError: true, cause: error });
+          throw profileError;
+        }
+        return null;
+      } finally {
+        if (inFlightProfileRef.current?.seq === requestId) {
+          inFlightProfileRef.current = null;
+        }
+      }
+    })();
+
+    inFlightProfileRef.current = { uid, seq: requestId, source, promise };
+    return promise;
+  }, [cleanupActivityListeners, setupActivityListeners]);
 
   const login = (userData, userRole, displayName) => {
+    authenticatedUidRef.current = userData?.uid || null;
     setAuthData({
       user: userData,
       role: userRole,
+      uid: userData?.uid || null,
       displayName,
       isAuthenticated: true,
       loading: false,
+      error: null,
     });
     setupActivityListeners();
   };
 
   const logout = async () => {
-  try {
-    await signOut(auth);
-    await axios.post("/user/logout", {}, { withCredentials: true });
+    try {
+      await signOut(auth);
+      await axios.post("/user/logout", {}, { withCredentials: true });
 
-    await setPersistence(auth, browserLocalPersistence);
-    await auth.signOut();
-  } catch (err) {
-    console.error("Logout error:", err);
-  }
+      await setPersistence(auth, browserLocalPersistence);
+      await auth.signOut();
+    } catch (err) {
+      console.error("Logout error:", err);
+    }
 
-  cleanupActivityListeners();
-  setAuthData({
-    user: null,
-    role: null,
-    uid: null,
-    displayName: null,
-    isAuthenticated: false,
-    loading: false,
-  });
-};
+    requestIdRef.current += 1;
+    inFlightProfileRef.current = null;
+    authenticatedUidRef.current = null;
+    delete axios.defaults.headers.common["Authorization"];
+    cleanupActivityListeners();
+    setAuthData({ ...EMPTY_AUTH_STATE });
+  };
 
   // Session check
   useEffect(() => {
+    activeRef.current = true;
+
     // Keep axios Authorization header in sync with Firebase ID token
     const unsubId = onIdTokenChanged(auth, async (user) => {
+      if (!activeRef.current) return;
       if (user) {
-        const token = await user.getIdToken();
-        axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-      } else {
+        try {
+          const token = await user.getIdToken();
+          if (activeRef.current) axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
+        } catch (err) {
+          if (activeRef.current) delete axios.defaults.headers.common["Authorization"];
+        }
+      } else if (activeRef.current) {
         delete axios.defaults.headers.common["Authorization"];
       }
     });
 
     // React to auth state changes and call /user/me
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        // no user -> clear state
-        delete axios.defaults.headers.common["Authorization"];
-        setAuthData({
-          user: null,
-          role: null,
-          displayName: null,
-          isAuthenticated: false,
-          loading: false,
-        });
-        cleanupActivityListeners();
-        return;
-      }
-
-      try {
-        // ensure axios has a token (onIdTokenChanged also keeps it updated)
-        const token = await user.getIdToken();
-        axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-
-        // call backend to get user session data
-        const res = await axios.get("/user/me");
-        const userInfo = res.data.user;
-        setAuthData({
-          user: userInfo,
-          role: userInfo.role,
-          displayName: userInfo.displayName,
-          isAuthenticated: true,
-          loading: false,
-        });
-        setupActivityListeners();
-      } catch {
-        // backend rejected token or no session
-        delete axios.defaults.headers.common["Authorization"];
-        setAuthData({
-          user: null,
-          role: null,
-          displayName: null,
-          isAuthenticated: false,
-          loading: false,
-        });
-      }
+      if (!activeRef.current) return;
+      await refreshUserProfile(user, {
+        surfaceError: false,
+        skipIfAuthenticated: true,
+        reuseInFlight: true,
+        source: "background",
+      });
     });
 
     return () => {
+      activeRef.current = false;
       unsubId();
       unsubAuth();
       cleanupActivityListeners();
     };
-  }, []);
+  }, [cleanupActivityListeners, refreshUserProfile]);
 
   // Real-time notifications
   useEffect(() => {
@@ -217,7 +312,7 @@ const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ authData, login, logout }}>
+    <AuthContext.Provider value={{ authData, login, logout, refreshUserProfile, clearAuthError }}>
       {children}
 
       {/* Timeout Modal */}

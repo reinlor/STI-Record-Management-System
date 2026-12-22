@@ -57,3 +57,17 @@ test("role middleware returns 401 without identity and 403 for disallowed roles"
     assert.equal(res.statusCode, expected); assert.equal(called, false);
   }
 });
+
+test("authentication fails closed with 503 if role lookup throws after token verification", async () => {
+  const failingDb = { collection: () => ({ doc: () => ({ get: async () => { throw new Error("firestore unavailable"); } }) }) };
+  const auth = loadAuth({ auth: () => fakeAuth({ valid: { uid: "user-1" } }), firestore: () => failingDb });
+  const res = response();
+  const oldWarn = console.warn; console.warn = () => {};
+  try {
+    await auth(request({ headers: { authorization: "Bearer valid" } }), res, () => assert.fail("must not pass when role lookup fails"));
+  } finally {
+    console.warn = oldWarn;
+  }
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.body.error, "Unable to verify user permissions");
+});

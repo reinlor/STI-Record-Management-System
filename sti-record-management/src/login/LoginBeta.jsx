@@ -1,14 +1,27 @@
 import React, { useContext, useState, useEffect } from "react";
-import { signInWithEmailAndPassword, onAuthStateChanged } from "firebase/auth";
+import { signInWithEmailAndPassword } from "firebase/auth";
 import { auth } from "../firebaseClient";
+import axios from "axios";
 import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
 import { AuthContext } from "../AuthProvider.jsx";
 import { Eye, EyeOff } from "lucide-react";
 import stiBg from "../assets/dasma-sti.jpg";
 import LoadingDots from "../component/Loading.jsx";
 import logo from "../assets/GORMS.png";
+
+const getRouteForRole = (role) => {
+  if (["Admin", "Disciplinary", "Super Admin"].includes(role)) {
+    return "/guidance";
+  }
+  if (role === "Teacher") {
+    return "/educator";
+  }
+  if (role === "Student") {
+    return "/pupil";
+  }
+  return null;
+};
 
 function LoginBeta() {
   const [schoolId, setSchoolId] = useState("");
@@ -16,15 +29,13 @@ function LoginBeta() {
   const [errorMsg, setErrorMsg] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const [attempts, setAttempts] = useState(0);
+  const [, setAttempts] = useState(0);
   const [cooldown, setCooldown] = useState(0);
 
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
-  const [checkingSession, setCheckingSession] = useState(true);
-
-  const { login } = useContext(AuthContext);
+  const { authData, refreshUserProfile, clearAuthError } = useContext(AuthContext);
 
   // Load cooldown from localStorage
   useEffect(() => {
@@ -63,40 +74,17 @@ function LoginBeta() {
     }
   }, [cooldown]);
 
-  // Check if a login cookie exist then proceeds to login
+  // AuthProvider owns the single Firebase-to-API profile request.
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        const token = await user.getIdToken();
-        axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-
-        try {
-          const userDoc = await axios.get(`/user/get/${user.uid}`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          const userData = userDoc.data;
-          login(userData, userData.role, userData.displayName);
-
-          if (["Admin", "Disciplinary", "Super Admin"].includes(userData.role)) {
-            navigate("/guidance", { replace: true });
-          } else if (userData.role === "Teacher") {
-            navigate("/educator", { replace: true });
-          } else if (userData.role === "Student") {
-            navigate("/pupil", { replace: true });
-          } else {
-            navigate("/", { replace: true });
-          }
-        } catch (err) {
-          console.error("Failed to fetch user data:", err);
-        }
-      }
-      setCheckingSession(false);
-    });
-    return () => unsub();
-  }, [login, navigate]);
+    if (!authData?.isAuthenticated || !authData.user) return;
+    const targetRoute = getRouteForRole(authData.role);
+    if (targetRoute) {
+      navigate(targetRoute, { replace: true });
+    }
+  }, [authData, navigate]);
 
 
-  if (checkingSession) {
+  if (authData?.loading) {
     return (
       <div className="flex items-center justify-center h-screen w-screen bg-white">
         <LoadingDots />
@@ -110,52 +98,59 @@ function LoginBeta() {
     if (cooldown > 0) return;
 
     setErrorMsg("");
+    clearAuthError?.();
     setLoading(true);
 
     try {
-      const userCredential = await signInWithEmailAndPassword(auth, schoolId, password);
+      const credential = await signInWithEmailAndPassword(auth, schoolId, password);
+      const signedInUser = credential?.user || auth.currentUser;
+      if (!signedInUser) {
+        const profileError = new Error("Unable to load your account. Please sign in again.");
+        profileError.isProfileError = true;
+        throw profileError;
+      }
 
-      const user = userCredential.user;
-      const token = await user.getIdToken();
+      let userInfo;
+      if (refreshUserProfile) {
+        userInfo = await refreshUserProfile(signedInUser, {
+          surfaceError: true,
+          skipIfAuthenticated: false,
+          reuseInFlight: false,
+          source: "login",
+        });
+      } else {
+        const token = await signedInUser.getIdToken();
+        axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
+        const res = await axios.get("/user/me", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        userInfo = res.data?.user;
+      }
 
-      axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-
-      const userDoc = await axios.get(`/user/get/${user.uid}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      const userData = userDoc.data;
-      const userRole = userData.role;
-      const userDisplayName = userData.displayName;
+      const targetRoute = getRouteForRole(userInfo?.role);
+      if (!userInfo || !targetRoute) {
+        const roleError = new Error("Your account does not have an assigned role. Please contact an administrator.");
+        roleError.isProfileError = true;
+        throw roleError;
+      }
 
       setLoading(false);
       setAttempts(0);
       toast.success("Welcome!");
-
-      login(userData, userRole, userDisplayName);
-
-      if (userRole === "Admin" || userRole === "Disciplinary" || userRole === "Super Admin") {
-        navigate("/guidance");
-      } else if (userRole === "Teacher") {
-        navigate("/educator");
-      } else if (userRole === "Student") {
-        navigate("/pupil");
-      } else {
-        navigate("/");
-      }
+      navigate(targetRoute, { replace: true });
     } catch (error) {
       setLoading(false);
-      console.error("Login Error:", error.code);
+      console.error("Login Error:", error.code || error.message);
 
-      if (error.code === "ECONNABORTED" || error.message.includes("Network Error")) {
+      if (error.code === "ECONNABORTED" || error.message?.includes("Network Error")) {
         setErrorMsg("Server unreachable. Please try again later.");
       } else if (error.response) {
-        setErrorMsg(error.response.data.error || "Authentication failed.");
-      }
-      else if (error.code === 'auth/user-disabled') {
-        setErrorMsg('Account is Disabled')
-      }
-      else {
+        setErrorMsg(error.response.data?.error || "Authentication failed.");
+      } else if (error.code === "auth/user-disabled") {
+        setErrorMsg("Account is Disabled");
+      } else if (error.isProfileError) {
+        setErrorMsg(error.message || "Unable to load your account. Please sign in again.");
+      } else {
         setErrorMsg("The email or password might be incorrect");
       }
 

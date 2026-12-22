@@ -265,7 +265,15 @@ const getSessionUser = async (req, res) => {
       return res.status(404).json({ error: "User not found" });
     }
 
-    return res.status(200).json({ user: userDoc.data() });
+    const userData = userDoc.data() || {};
+    const role = req.user?.role || userData.role;
+    return res.status(200).json({
+      user: {
+        ...userData,
+        uid,
+        ...(role ? { role } : {}),
+      },
+    });
   } catch (error) {
     console.error("Session check error:", error);
     return res.status(401).json({ error: "Unauthorized - Invalid/expired cookie" });

@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { requireGuidanceRole, requireBackupRole } = require("../../middleware/rbac");
+const { requireGuidanceRole, requireBackupRole, requireAccountManagement } = require("../../middleware/rbac");
 const { response, request } = require("../helpers/fakes");
 
 test("sensitive route groups are mounted behind auth and the expected role/upload layer", () => {
@@ -41,6 +41,37 @@ test("user CRUD routes require authentication and account-management role", () =
   assert.match(source, /router\.use\(authMiddleware\)/);
   for (const route of [
     /router\.get\("\/", requireAccountManagement, getUsers\)/,
+    /router\.get\("\/get\/:id", requireAccountManagement, getUserByID\)/,
+    /router\.post\("\/create", requireAccountManagement, addUser\)/,
+    /router\.delete\("\/:id", requireAccountManagement, deleteUser\)/,
+    /router\.put\("\/update\/:uid", requireAccountManagement, updateUser\)/,
+  ]) assert.match(source, route);
+
+  // The shared auth and role layers used by these routes preserve 401/403 semantics.
+  for (const routeName of ["list", "create", "update", "delete"]) {
+    const unauthenticated = response();
+    requireAccountManagement(request(), unauthenticated, () => assert.fail(`${routeName} must reject missing identity`));
+    assert.equal(unauthenticated.statusCode, 401, `${routeName} rejects unauthenticated requests`);
+
+    const nonAdmin = response();
+    requireAccountManagement(request({ user: { uid: "student-1", role: "Student" } }), nonAdmin,
+      () => assert.fail(`${routeName} must reject non-admin identity`));
+    assert.equal(nonAdmin.statusCode, 403, `${routeName} rejects non-admin requests`);
+  }
+});
+
+test("login profile route is authenticated and self-scoped while user CRUD keeps both guards", () => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../../firestore/main/routes/userRoute.js"), "utf8");
+  const index = fs.readFileSync(path.resolve(__dirname, "../../index.js"), "utf8");
+  assert.match(source, /router\.post\("\/authenticate", authenticateUser\)/);
+  assert.match(source, /router\.use\(authMiddleware\)/);
+  assert.match(source, /router\.get\("\/me", getSessionUser\)/);
+  assert.match(index, /methods: \["GET", "POST", "PUT", "DELETE", "OPTIONS"\]/);
+  assert.match(index, /allowedHeaders: \["Content-Type", "Authorization"\]/);
+  assert.match(index, /credentials: true/);
+  assert.ok(index.indexOf("app.use(cors(corsOptions))") < index.indexOf('app.use("\/user", authLimiter, userRoute)'));
+  for (const route of [
+    /router\.get\("\//,
     /router\.get\("\/get\/:id", requireAccountManagement, getUserByID\)/,
     /router\.post\("\/create", requireAccountManagement, addUser\)/,
     /router\.delete\("\/:id", requireAccountManagement, deleteUser\)/,

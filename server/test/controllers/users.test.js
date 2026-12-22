@@ -32,6 +32,29 @@ function loadUserController() {
   finally { Module._load = original; }
 }
 
+function loadAuthMiddleware(userDocs, tokens) {
+  const filename = path.resolve(__dirname, "../../authentication.js");
+  const admin = {
+    auth: () => ({
+      verifyIdToken: async (token) => {
+        if (!tokens[token]) throw new Error("invalid token");
+        return { ...tokens[token] };
+      },
+      verifySessionCookie: async () => { throw new Error("invalid cookie"); },
+    }),
+    firestore: () => ({ collection: () => ({ doc: (uid) => ({
+      get: async () => ({ exists: userDocs.has(uid), data: () => userDocs.get(uid) }),
+    }) }) }),
+  };
+  const original = Module._load;
+  Module._load = function (name, parent, main) {
+    if (name === "./firebase") return { admin };
+    return original.call(this, name, parent, main);
+  };
+  try { delete require.cache[filename]; return require(filename); }
+  finally { Module._load = original; }
+}
+
 test("user controller blocks Admin Super Admin assignment and strips unauthorized update fields", async () => {
   const { controller, docs } = loadUserController();
   const denied = response();
@@ -59,6 +82,58 @@ test("deleteUser removes both Firebase Auth user and Firestore user document", a
   assert.equal(res.statusCode, 200);
   assert.equal(docs.has("target"), false);
   assert.deepEqual(authCalls.deleted, ["target"]);
+});
+
+test("login profile lookup returns only the authenticated user's own document", async () => {
+  const { controller, docs } = loadUserController();
+  docs.set("student-1", { uid: "student-1", role: "Student", displayName: "Student One" });
+  docs.set("teacher-2", { uid: "teacher-2", role: "Teacher", displayName: "Teacher Two" });
+
+  const res = response();
+  await controller.getSessionUser(request({
+    user: { uid: "student-1", role: "Student" },
+    params: { id: "teacher-2" },
+    body: { uid: "teacher-2", role: "Admin" },
+  }), res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.user, { uid: "student-1", role: "Student", displayName: "Student One" });
+});
+
+test("GET /user/me returns the canonical role from req.user", async () => {
+  const { controller, docs } = loadUserController();
+  docs.set("admin-1", { uid: "admin-1", displayName: "Admin User" });
+
+  const res = response();
+  await controller.getSessionUser(request({
+    user: { uid: "admin-1", role: "Super Admin" },
+    body: { role: "Student" },
+  }), res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.user, { uid: "admin-1", displayName: "Admin User", role: "Super Admin" });
+});
+
+test("GET /user/me verifies a bearer token and returns only its caller profile", async () => {
+  const { controller, docs } = loadUserController();
+  const uid = "student-authenticated";
+  docs.set(uid, { uid, role: "Student", displayName: "Own Profile" });
+  docs.set("other-user", { uid: "other-user", role: "Admin", displayName: "Other Profile" });
+  const authenticate = loadAuthMiddleware(docs, { valid: { uid } });
+
+  const validRequest = request({ headers: { authorization: "Bearer valid" } });
+  const validResponse = response();
+  await authenticate(validRequest, validResponse, () => controller.getSessionUser(validRequest, validResponse));
+  assert.equal(validResponse.statusCode, 200);
+  assert.deepEqual(validResponse.body.user, { uid, role: "Student", displayName: "Own Profile" });
+
+  for (const authorization of [undefined, "Bearer invalid"]) {
+    const rejectedRequest = request({ headers: authorization ? { authorization } : {} });
+    const rejectedResponse = response();
+    await authenticate(rejectedRequest, rejectedResponse, () => assert.fail("invalid credentials must not reach /me"));
+    assert.equal(rejectedResponse.statusCode, 401);
+    assert.equal(rejectedResponse.body.error, "Authentication required");
+  }
 });
 
 test("audit log is available to guidance roles and blocked for Teachers and Students", async () => {

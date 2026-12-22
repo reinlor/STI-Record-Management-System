@@ -57,16 +57,25 @@ module.exports = async function authMiddleware(req, res, next) {
         return res.status(401).json({ error: 'Authentication required', status: 401 });
     }
 
+    let decoded;
     try {
-        const decoded = await verifyToken(bearerToken || sessionCookie, !bearerToken);
-        decoded.role = await resolveRole(decoded);
-        req.user = decoded;
+        decoded = await verifyToken(bearerToken || sessionCookie, !bearerToken);
+    } catch (error) {
+        if (process.env.NODE_ENV !== 'production') {
+            console.warn('Auth verification failed:', error.code || error.message);
+        }
+        return res.status(401).json({ error: 'Authentication required', status: 401 });
+    }
+
+    try {
+        const role = await resolveRole(decoded);
+        req.user = { ...decoded, role };
         return next();
     } catch (error) {
         if (process.env.NODE_ENV !== 'production') {
-            console.warn('Auth verification failed:', error.message);
+            console.warn('Role resolution failed:', error.code || error.message);
         }
-        return res.status(401).json({ error: 'Authentication required', status: 401 });
+        return res.status(503).json({ error: 'Unable to verify user permissions', status: 503 });
     }
 };
 
