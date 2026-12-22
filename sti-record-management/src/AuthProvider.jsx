@@ -1,8 +1,11 @@
 import React, { createContext, useState, useEffect, useRef, useCallback } from "react";
 import { signOut, onAuthStateChanged, onIdTokenChanged, browserLocalPersistence, setPersistence } from "firebase/auth";
-import { auth } from "./firebaseClient";
+import { auth, initializeFirebase } from "./firebaseClient";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
+import { clearGuestState, readGuestState, resolveGuestUser, setGuestState } from "./demo/guestState";
+import { installGuestApiAdapter, removeGuestApiAdapter } from "./demo/guestApiAdapter";
+import GuestBanner from "./component/GuestBanner.jsx";
 
 export const AuthContext = createContext(null);
 const SESSION_TIMEOUT = 100 * 60 * 1000;
@@ -18,9 +21,11 @@ const EMPTY_AUTH_STATE = {
 };
 
 const AuthProvider = ({ children }) => {
+  const initialGuest = readGuestState();
   const [authData, setAuthData] = useState({
     ...EMPTY_AUTH_STATE,
-    loading: true,
+    ...(initialGuest.enabled ? { user: resolveGuestUser(initialGuest.role), role: initialGuest.role, uid: resolveGuestUser(initialGuest.role).uid, displayName: resolveGuestUser(initialGuest.role).displayName, isAuthenticated: true, isGuest: true } : {}),
+    loading: !initialGuest.enabled,
   });
 
   const [toast, setToast] = useState({ show: false, message: "", type: "", notif: null });
@@ -32,6 +37,31 @@ const AuthProvider = ({ children }) => {
   const authenticatedUidRef = useRef(null);
   const activeRef = useRef(true);
   const navigate = useNavigate();
+
+  const enterGuestMode = useCallback((role) => {
+    setGuestState(role);
+    installGuestApiAdapter();
+    const user = resolveGuestUser(role);
+    setAuthData({ user, role, uid: user.uid, displayName: user.displayName, isAuthenticated: true, isGuest: true, loading: false, error: null });
+  }, []);
+  const switchGuestRole = useCallback((role) => {
+    if (!readGuestState().enabled) return;
+    enterGuestMode(role);
+  }, [enterGuestMode]);
+  const exitGuestMode = useCallback(async () => {
+    clearGuestState();
+    removeGuestApiAdapter();
+    // A guest reload deliberately skipped Firebase startup; restore it before exposing login.
+    if (!auth) await initializeFirebase();
+    setAuthData({ ...EMPTY_AUTH_STATE });
+    navigate("/login", { replace: true });
+  }, [navigate]);
+
+  useEffect(() => {
+    const onReadOnly = () => setToast({ show: true, message: "Guest Mode is read-only — changes aren't saved.", type: "", notif: null });
+    window.addEventListener("guest-read-only", onReadOnly);
+    return () => window.removeEventListener("guest-read-only", onReadOnly);
+  }, []);
 
   const resetInactivityTimer = useCallback(() => {
     clearTimeout(activityTimer.current);
@@ -180,6 +210,7 @@ const AuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
+    if (readGuestState().enabled) { exitGuestMode(); return; }
     try {
       await signOut(auth);
       await axios.post("/user/logout", {}, { withCredentials: true });
@@ -202,6 +233,14 @@ const AuthProvider = ({ children }) => {
   useEffect(() => {
     activeRef.current = true;
 
+    const guest = readGuestState();
+    if (guest.enabled) {
+      installGuestApiAdapter();
+      const user = resolveGuestUser(guest.role);
+      setAuthData({ user, role: guest.role, uid: user.uid, displayName: user.displayName, isAuthenticated: true, isGuest: true, loading: false, error: null });
+      return () => { activeRef.current = false; cleanupActivityListeners(); };
+    }
+
     // Keep axios Authorization header in sync with Firebase ID token
     const unsubId = onIdTokenChanged(auth, async (user) => {
       if (!activeRef.current) return;
@@ -209,7 +248,7 @@ const AuthProvider = ({ children }) => {
         try {
           const token = await user.getIdToken();
           if (activeRef.current) axios.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-        } catch (err) {
+        } catch {
           if (activeRef.current) delete axios.defaults.headers.common["Authorization"];
         }
       } else if (activeRef.current) {
@@ -238,7 +277,7 @@ const AuthProvider = ({ children }) => {
 
   // Real-time notifications
   useEffect(() => {
-    if (authData.role !== "Admin" && authData.role !== "Super Admin") return;
+    if (authData.isGuest || (authData.role !== "Admin" && authData.role !== "Super Admin")) return;
     let previousIds = null;
     let active = true;
 
@@ -300,7 +339,7 @@ const AuthProvider = ({ children }) => {
       active = false;
       clearInterval(interval);
     };
-  }, [authData.role]);
+  }, [authData.role, authData.isGuest]);
 
   const handleToastClick = () => {
     if (!toast.notif) return;
@@ -312,8 +351,9 @@ const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ authData, login, logout, refreshUserProfile, clearAuthError }}>
+    <AuthContext.Provider value={{ authData, login, logout, refreshUserProfile, clearAuthError, isGuest: !!authData.isGuest, enterGuestMode, switchGuestRole, exitGuestMode }}>
       {children}
+      {authData.isGuest && <GuestBanner />}
 
       {/* Timeout Modal */}
       {showTimeoutModal && (

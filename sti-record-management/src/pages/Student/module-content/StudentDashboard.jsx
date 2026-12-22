@@ -1,10 +1,13 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useContext } from "react";
 import { Megaphone, BookOpen, Heart } from "lucide-react";
 import { db } from "../../../firebaseClient";
 import { doc, onSnapshot } from "firebase/firestore";
 import LoadingDots from "../../../component/Loading";
+import { AuthContext } from "../../../AuthProvider.jsx";
+import { mockData } from "../../../demo/mockData";
 
 export default function StudentDashboard() {
+  const { authData } = useContext(AuthContext) || { authData: {} };
   const [announcements, setAnnouncements] = useState([]);
   const [expanded, setExpanded] = useState({});
   const [wellnessLink, setWellnessLink] = useState("");
@@ -15,6 +18,17 @@ export default function StudentDashboard() {
 
   useEffect(() => {
     setLoading(true);
+
+    if (authData?.isGuest) {
+      setAnnouncements(mockData.content.announcement.messages.map((item) => ({ ...item, timeCreated: new Date(item.timeCreated) })));
+      setWellnessLink(mockData.content.wellness.link);
+      setHandbooks([
+        { title: "High School Handbook", level: "High School", description: "Sample student handbook.", url: mockData.content.shsStudentHandbook.link },
+        { title: "Tertiary Handbook", level: "College / University", description: "Sample student handbook.", url: mockData.content.collegeStudentHandbook.link },
+      ]);
+      setLoading(false);
+      return;
+    }
 
     try {
       // Announcement Listener
@@ -140,7 +154,7 @@ export default function StudentDashboard() {
       setError("Failed to connect to Firestore.");
       setLoading(false);
     }
-  }, []);
+  }, [authData?.isGuest]);
 
   const handleWellnessCheckClick = () => {
     if (wellnessLink) {

@@ -7,6 +7,7 @@ import { AuthContext } from "../../../AuthProvider.jsx";
 import LoadingDots from "../../../component/Loading.jsx";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "../../../firebaseClient";
+import { mockData } from "../../../demo/mockData";
 
 const getMedicalCertType = (url) => url.endsWith('.pdf') ? 'application/pdf' : 'image';
 
@@ -42,6 +43,13 @@ export default function ProfileView() {
     const studentId = authData.user.uid;
     setStudentId(studentId);
     setLoading(true);
+
+    if (authData.isGuest) {
+      setStudent({ id: mockData.students[0].id, ...mockData.students[0] });
+      setError(null);
+      setLoading(false);
+      return;
+    }
 
     try {
       const studentRef = doc(db, "students", studentId);

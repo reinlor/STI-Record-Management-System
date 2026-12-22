@@ -1,10 +1,13 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useContext } from "react";
 import { Megaphone } from "lucide-react";
 import LoadingDots from "../../../component/Loading";
 import { db } from "../../../firebaseClient";
 import { doc, onSnapshot } from "firebase/firestore";
+import { AuthContext } from "../../../AuthProvider.jsx";
+import { mockData } from "../../../demo/mockData";
 
 export default function TeacherDashboard() {
+  const { authData } = useContext(AuthContext) || { authData: {} };
   const [announcements, setAnnouncements] = useState([]);
   const [expanded, setExpanded] = useState({});
   const [loading, setLoading] = useState(true);
@@ -12,6 +15,11 @@ export default function TeacherDashboard() {
 
   useEffect(() => {
     setLoading(true)
+    if (authData?.isGuest) {
+      setAnnouncements(mockData.content.announcement.messages.map((item) => ({ ...item, timeCreated: new Date(item.timeCreated) })));
+      setLoading(false);
+      return;
+    }
     const announcementRef = doc(db, "content", "announcement");
     const unsubAnnouncements = onSnapshot(
       announcementRef,
@@ -56,7 +64,7 @@ export default function TeacherDashboard() {
       }
     );
     return () => unsubAnnouncements();
-  }, []);
+  }, [authData?.isGuest]);
 
   const toggleExpand = (index) => {
     setExpanded((prev) => ({

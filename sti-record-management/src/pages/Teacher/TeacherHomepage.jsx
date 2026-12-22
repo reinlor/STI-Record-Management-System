@@ -8,6 +8,7 @@ import NotificationsPage from "../../component/NotificationPage.jsx";
 import { AuthContext } from "../../AuthProvider";
 import { toast } from "react-toastify";
 import axios from "axios";
+import { mockData } from "../../demo/mockData";
 
 export default function TeacherHomepage() {
   const { authData, logout } = useContext(AuthContext);
@@ -23,6 +24,12 @@ export default function TeacherHomepage() {
 
   const setupRealtimeReferralListener = useCallback((teacherID) => {
     if (!teacherID) return () => { };
+
+    if (authData?.isGuest) {
+      setReferralData(mockData.referrals);
+      setIsLoading(false);
+      return () => {};
+    }
 
     setIsLoading(true);
     let active = true;
@@ -48,7 +55,7 @@ export default function TeacherHomepage() {
       active = false;
       clearInterval(interval);
     };
-  }, []);
+  }, [authData?.isGuest]);
 
   useEffect(() => {
     sessionStorage.setItem("selectedPage", selected);

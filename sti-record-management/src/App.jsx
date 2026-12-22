@@ -71,6 +71,7 @@ function App() {
         <Routes>
           {/* Public Routes */}
           <Route path="/" element={<LoginBeta />} />
+          <Route path="/login" element={<LoginBeta />} />
 
           {/* Guidance Personnel */}
           <Route path='/guidance' element={<ProtectedRoute requiredRole={["Admin", "Disciplinary", "Super Admin"]}><GuidanceLayout /></ProtectedRoute>}>

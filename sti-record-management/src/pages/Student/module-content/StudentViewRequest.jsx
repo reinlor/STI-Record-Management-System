@@ -6,6 +6,7 @@ import { AuthContext } from "../../../AuthProvider.jsx";
 import LoadingDots from "../../../component/Loading.jsx";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "../../../firebaseClient.js";
+import { mockData } from "../../../demo/mockData";
 
 export default function StudentViewRequest() {
   const { authData } = useContext(AuthContext);
@@ -71,6 +72,12 @@ export default function StudentViewRequest() {
 
     const uid = authData.user.uid;
     setLoading(true);
+
+    if (authData.isGuest) {
+      setRequestData([...mockData.absentSlips, ...mockData.incidentReports]);
+      setLoading(false);
+      return;
+    }
 
     try {
       const absentRef = query(collection(db, "absentSlips"), where("sid", "==", uid));
