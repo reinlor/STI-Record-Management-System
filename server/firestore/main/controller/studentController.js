@@ -3,9 +3,12 @@ const { getUserCollection } = require("../models/userModel.js");
 const { getNotificationCollection } = require("../models/notificationModel.js");
 const admin = require("firebase-admin");
 const Joi = require("joi");
+const crypto = require("crypto");
 
 const cloudinary = require("../../../config/cloudinary.js");
 const fs = require("fs");
+const { createPasswordResetHandler } = require("../../../modules/email/passwordReset");
+const { sendPasswordResetEmail } = require("../../../modules/email/emailController");
 
 // Student Schema
 const studentSchema = Joi.object({
@@ -288,9 +291,13 @@ const addAuditLog = async (processedBy, uid, position, action) => {
       action: action,
       date: admin.firestore.FieldValue.serverTimestamp()
     });
+    return true;
   } catch (error) {
-    console.error("Error adding audit log:", error);
-    // Don't throw, as audit log failure shouldn't block main operation
+    console.error("Error adding audit log:", {
+      name: error?.name,
+      code: error?.code,
+    });
+    return false;
   }
 };
 
@@ -333,6 +340,10 @@ const getArchivedStudent = async (req, res) => {
 const addStudent = async (req, res) => {
   let resultUrls = [];
   let publicIds = [];
+  let createdAuthUid = null;
+  let createdUserDoc = false;
+  let createdStudentDoc = false;
+  let createdStudentId = null;
 
   try {
     const data = { ...req.body };
@@ -357,6 +368,13 @@ const addStudent = async (req, res) => {
       .filter(Boolean)
       .join("");
 
+    const sid = newStudent.sid;
+    const archived = newStudent.isArchived ?? false;
+    const studentDocRef = getStudentCollection().doc(sid);
+    const existingStudent = typeof studentDocRef.get === "function" ? await studentDocRef.get() : null;
+    if (existingStudent?.exists) {
+      return res.status(409).json({ error: "A student record with this ID already exists." });
+    }
 
     if (req.files && req.files.length > 0) {
       for (const file of req.files) {
@@ -372,18 +390,20 @@ const addStudent = async (req, res) => {
       };
     }
 
-    const sid = newStudent.sid;
-    const archived = newStudent.isArchived ?? false;
+    // Required writes with per-resource tracking for compensating cleanup.
+    await studentDocRef.set(newStudent);
+    createdStudentDoc = true;
+    createdStudentId = sid;
 
-    await getStudentCollection().doc(sid).set(newStudent);
-
+    const initialPassword = crypto.randomBytes(32).toString("base64url");
     const userRecord = await admin.auth().createUser({
       disabled: archived,
       uid: sid,
       email: newStudent.contactInfo.email,
-      password: "student1234",
+      password: initialPassword,
       displayName: `${newStudent.studentProfile.lastName} ${newStudent.suffix}, ${newStudent.studentProfile.firstName} ${newStudent.studentProfile.middleName}`,
     });
+    createdAuthUid = userRecord.uid;
 
     await getUserCollection().doc(userRecord.uid).set({
       uid: userRecord.uid,
@@ -392,54 +412,121 @@ const addStudent = async (req, res) => {
       role: "Student",
       isFirstLogin: true
     });
+    createdUserDoc = true;
 
-    res.status(201).json({
+    // Non-essential side effects run in isolated try/catch blocks before responding.
+    let notificationSent = false;
+    try {
+      const notifCollection = getNotificationCollection();
+      const adminDoc = notifCollection.doc('records');
+      const adminDocData = await adminDoc.get();
+
+      let existingAdminNotification = [];
+      if (adminDocData.exists && adminDocData.data()['data']) {
+        existingAdminNotification = adminDocData.data()['data'];
+      }
+
+      const newAdminNotification = {
+        date: new Date(),
+        from: 'Admin',
+        notifID: `adminRecord-${existingAdminNotification.length + 1}`,
+        type: 'Creation',
+        subject: `${processedBy} has created a new student record`
+      };
+
+      const updatedAdminNotifications = [...existingAdminNotification, newAdminNotification];
+      await adminDoc.set({ data: updatedAdminNotifications }, { merge: true });
+      notificationSent = true;
+    } catch (notifError) {
+      console.error("Student creation notification failed:", {
+        name: notifError?.name,
+        code: notifError?.code,
+      });
+    }
+
+    let auditLogged = false;
+    if (role === "Admin") {
+      try {
+        auditLogged = await addAuditLog(processedBy, uid, position, "Added a student");
+      } catch (auditError) {
+        console.error("Student creation audit log failed:", {
+          name: auditError?.name,
+          code: auditError?.code,
+        });
+      }
+    }
+
+    let passwordResetEmailSent = false;
+    const resetHandler = createPasswordResetHandler({
+      generateLink: (email) => admin.auth().generatePasswordResetLink(email),
+      deliver: async (email, link) => {
+        await sendPasswordResetEmail(email, link);
+        passwordResetEmailSent = true;
+      },
+      logger: {
+        error: () => console.error("Student password reset email failed", { sid }),
+      },
+    });
+    const noopRes = { status() { return this; }, json() { return this; } };
+    await resetHandler({ body: { email: newStudent.contactInfo.email } }, noopRes);
+
+    return res.status(201).json({
       message: "Student and User created successfully",
       sid: sid,
       uid: userRecord.uid,
+      passwordResetEmailSent,
+      notificationSent,
+      auditLogged,
+    });
+  } catch (error) {
+    console.error("Registration error:", {
+      name: error?.name,
+      code: error?.code,
+      requestId: req?.requestId,
     });
 
-    // Notification
-    const notifCollection = getNotificationCollection();
-    const adminDoc = notifCollection.doc('records');
-    const adminDocData = await adminDoc.get();
-
-    let existingAdminNotification = [];
-    if (adminDocData.exists && adminDocData.data()['data']) {
-      existingAdminNotification = adminDocData.data()['data'];
+    // Compensating cleanup in reverse creation order (only resources created in this request).
+    if (createdUserDoc && createdAuthUid) {
+      await getUserCollection().doc(createdAuthUid).delete().catch((cleanupErr) => {
+        console.error("Student registration cleanup failed (user doc):", {
+          name: cleanupErr?.name,
+          code: cleanupErr?.code,
+        });
+      });
     }
 
-    const newAdminNotification = {
-      date: new Date(),
-      from: 'Admin',
-      notifID: `adminRecord-${existingAdminNotification.length + 1}`,
-      type: 'Creation',
-      subject: `${processedBy} has created a new student record`
+    if (createdAuthUid) {
+      await admin.auth().deleteUser(createdAuthUid).catch((cleanupErr) => {
+        console.error("Student registration cleanup failed (auth user):", {
+          name: cleanupErr?.name,
+          code: cleanupErr?.code,
+        });
+      });
     }
 
-    const updatedAdminNotifications = [...existingAdminNotification, newAdminNotification]
-    const updateAdminPayload = {
-      data: updatedAdminNotifications
-    }
-
-    await adminDoc.set(updateAdminPayload, { merge: true });
-
-    // Audit Log
-    if (role === "Admin") {
-      await addAuditLog(processedBy, uid, position, "Added a student");
-    }
-  } catch (error) {
-    console.error("Registration error:", error);
-
-    if (req.body?.sid) {
-      await getStudentCollection().doc(req.body.sid).delete().catch(() => { });
+    if (createdStudentDoc && createdStudentId) {
+      await getStudentCollection().doc(createdStudentId).delete().catch((cleanupErr) => {
+        console.error("Student registration cleanup failed (student doc):", {
+          name: cleanupErr?.name,
+          code: cleanupErr?.code,
+        });
+      });
     }
 
     for (const publicId of publicIds) {
-      await cloudinary.uploader.destroy(publicId);
+      await cloudinary.uploader.destroy(publicId).catch((cleanupErr) => {
+        console.error("Student registration cleanup failed (cloudinary):", {
+          name: cleanupErr?.name,
+          code: cleanupErr?.code,
+        });
+      });
     }
 
-    res.status(500).json({ error: error.message });
+    if (res.headersSent) return;
+    return res.status(500).json({
+      error: "Failed to create student.",
+      ...(req?.requestId ? { requestId: req.requestId } : {}),
+    });
   }
 };
 
