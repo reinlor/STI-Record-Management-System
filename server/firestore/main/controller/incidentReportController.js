@@ -58,6 +58,7 @@ const updateIncidentReportSchema = Joi.object({
 const addIncident = async (req, res) => {
   let publicIds = [];
   try {
+    if (req.body?.sid && req.body.sid !== req.user?.uid) return res.status(403).json({ error: "Insufficient permissions" });
     if (!req.files || req.files.length === 0) {
       return res.status(400).json({ message: "No files uploaded" });
     }
@@ -73,8 +74,12 @@ const addIncident = async (req, res) => {
       publicIds.push(result.public_id);
     }
 
+    const allowedInput = Object.fromEntries(["name", "program", "section", "email", "typeOfSlip", "dateOfIncident", "incidentTime", "locationOfIncident", "personInvolved", "witnessName", "witnessContact", "narrativeReport", "actionTaken", "remarks"]
+      .filter((field) => Object.prototype.hasOwnProperty.call(req.body || {}, field))
+      .map((field) => [field, req.body[field]]));
     const incidentData = {
-      ...req.body,
+      ...allowedInput,
+      sid: req.user.uid,
       attachmentUrl: attachmentUrls,
       status: "Pending",
       timeCreated: Timestamp.fromDate(new Date()),

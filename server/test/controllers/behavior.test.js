@@ -67,6 +67,18 @@ test("upload rejects extension/MIME mismatch and spoofed binary content", async 
   });
 });
 
+test("upload rejects aggregate bytes above maxTotalBytes and cleans every temp file", async () => {
+  await withUploadServer(async (url, directory) => {
+    const form = new FormData();
+    const jpeg = Buffer.from([0xff, 0xd8, 0x00, 0xff, 0xd9]);
+    form.append("files", new Blob([Buffer.concat([jpeg, Buffer.alloc(3)])], { type: "image/jpeg" }), "a.jpg");
+    form.append("files", new Blob([Buffer.concat([jpeg, Buffer.alloc(2)])], { type: "image/jpeg" }), "b.jpg");
+    const response = await fetch(`${url}/one`, { method: "POST", body: form });
+    assert.equal(response.status, 413);
+    assert.deepEqual(await fs.readdir(directory), []);
+  });
+});
+
 test("valid upload is removed after successful response", async () => {
   await withUploadServer(async (url, directory) => {
     const validJpeg = Buffer.from([0xff, 0xd8, 0x00, 0xff, 0xd9]);
@@ -94,6 +106,9 @@ test("summary sends only de-identified allowed fields and enforces payload schem
   assert.match(sent, /\[STUDENT\]/);
   assert.match(sent, /\[EMAIL\]/);
   assert.equal((await (async () => { const bad = recorder(); await handler({ body: { allData: {}, slipData: {}, extra: "x" } }, bad); return bad; })()).statusCode, 400);
+  const tooLarge = recorder();
+  await handler({ body: { allData: { notes: "x".repeat(512 * 1024) }, slipData: [] } }, tooLarge);
+  assert.equal(tooLarge.statusCode, 413);
 });
 
 test("email accepts fixed templates only; reset delivery uses generated internal link", async () => {
@@ -114,17 +129,23 @@ test("email accepts fixed templates only; reset delivery uses generated internal
   await reset({ body: { email: "student@example.edu", link: "https://attacker.example/" } }, resetRes);
   assert.deepEqual(resetRes.body, genericResponse);
   assert.equal(delivered, "https://internal.example/reset");
+  const failedDelivery = createPasswordResetHandler({ generateLink: async () => "secret", deliver: async () => { throw new Error("SMTP secret"); }, logger: { error() {} } });
+  const failedRes = recorder();
+  await failedDelivery({ body: { email: "student@example.edu" } }, failedRes);
+  assert.equal(failedRes.statusCode, 200);
+  assert.deepEqual(failedRes.body, genericResponse);
 });
 
 test("survey rejects mismatched identity, unavailable survey, and duplicate submission", async () => {
   let exists = false;
   let surveyExists = true;
   let released = true;
+  let transactionQueue = Promise.resolve();
   const responseRef = { id: "deterministic-id" };
   const submit = createSubmitSurvey({
     getSurvey: () => ({ doc: () => ({ get: async () => ({ data: () => surveyExists ? ({ surveys: { wellbeing: { isReleased: released } } }) : undefined }) }) }),
     getResponses: () => ({ doc: () => responseRef }),
-    firestore: () => ({ runTransaction: async (fn) => fn({ get: async () => ({ exists }), create: () => { exists = true; } }) }),
+    firestore: () => ({ runTransaction: async (fn) => { const prior = transactionQueue; let release; transactionQueue = new Promise((resolve) => { release = resolve; }); await prior; try { return await fn({ get: async () => ({ exists }), create: () => { exists = true; } }); } finally { release(); } } }),
   });
   const request = { user: { uid: "student-1", role: "Student" }, body: { surveyName: "wellbeing", responses: [{ question: "Q", selectedAnswer: "A" }] } };
   const mismatch = recorder();
@@ -146,4 +167,9 @@ test("survey rejects mismatched identity, unavailable survey, and duplicate subm
   const duplicate = recorder();
   await submit(request, duplicate);
   assert.equal(duplicate.statusCode, 409);
+
+  exists = false;
+  const concurrent = [recorder(), recorder()];
+  const results = await Promise.all(concurrent.map((res) => submit(request, res).then(() => res.statusCode)));
+  assert.deepEqual(results.sort(), [201, 409]);
 });

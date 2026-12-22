@@ -5,8 +5,9 @@ const {
 } = require("../controller/assessmentVersionHistoryController");
 
 const router = express.Router();
+const { requireGuidanceRole } = require("../../../middleware/rbac");
 
-router.post("/add", addVersion);                  // For add assessment exam
+router.post("/add", requireGuidanceRole, addVersion);
 
 module.exports = router;
 

@@ -10,7 +10,7 @@ function loadController(state) {
   const original = Module._load;
   Module._load = function (name, parent, main) {
     if (name === "../models/notificationModel") return { getNotificationCollection: () => ({ doc: (id) => ({
-      get: async () => ({ exists: Object.hasOwn(state, id), data: () => state[id] }),
+      get: async () => ({ exists: Object.hasOwn(state, id), data: () => state[id], get: (field) => state[id]?.[field] }),
       set: async (value, options) => { state[id] = options?.merge ? { ...state[id], ...value } : value; },
     }) }) };
     return original.call(this, name, parent, main);
@@ -31,4 +31,21 @@ test("self notifications read and update only the authenticated UID's bucket", a
   const forbidden = response();
   await controller.getOwnNotifications(request({ user: { uid: "alice", role: "Admin" } }), forbidden);
   assert.equal(forbidden.statusCode, 403);
+  const crossUser = response();
+  await controller.updateOwnNotificationReadStatus(request({ user: { uid: "alice", role: "Student" }, body: { notifID: "b" } }), crossUser);
+  assert.equal(crossUser.statusCode, 404);
+  assert.equal(state.student.bob[0].isRead, false);
+});
+
+test("guidance notifications aggregate guidance buckets", async () => {
+  const controller = loadController({
+    request: { data: [{ notifID: "r", subject: "request" }] },
+    referral: { data: [{ notifID: "f", subject: "referral" }] },
+    cases: { data: [{ notifID: "c", subject: "case" }] },
+    records: { data: [{ notifID: "s", subject: "record" }] },
+  });
+  const res = response();
+  await controller.getGuidanceNotifications(request(), res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.notifications.map((item) => item.collectionType), ["request", "referral", "cases", "records"]);
 });

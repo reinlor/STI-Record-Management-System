@@ -14,6 +14,8 @@ const {
 
 // Create a new Express router instance
 const router = express.Router();
+const { requireGuidanceRole } = require("../../../middleware/rbac");
+router.use(requireGuidanceRole);
 
 // ==========================
 // ROUTES

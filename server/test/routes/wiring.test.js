@@ -3,6 +3,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { requireGuidanceRole, requireBackupRole } = require("../../middleware/rbac");
+const { response, request } = require("../helpers/fakes");
 
 test("sensitive route groups are mounted behind auth and the expected role/upload layer", () => {
   const source = fs.readFileSync(path.resolve(__dirname, "../../index.js"), "utf8");
@@ -32,4 +34,54 @@ test("user audit log has a guidance-role guard and teacher/student are excluded"
   assert.match(source, /router\.get\("\/audit-log", requireGuidanceRole, getAuditLog\)/);
   const rbac = fs.readFileSync(path.resolve(__dirname, "../../middleware/rbac.js"), "utf8");
   assert.match(rbac, /const guidanceRoles = \["Admin", "Disciplinary", "Super Admin"\]/);
+});
+
+test("user CRUD routes require authentication and account-management role", () => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../../firestore/main/routes/userRoute.js"), "utf8");
+  assert.match(source, /router\.use\(authMiddleware\)/);
+  for (const route of [
+    /router\.get\("\/", requireAccountManagement, getUsers\)/,
+    /router\.get\("\/get\/:id", requireAccountManagement, getUserByID\)/,
+    /router\.post\("\/create", requireAccountManagement, addUser\)/,
+    /router\.delete\("\/:id", requireAccountManagement, deleteUser\)/,
+    /router\.put\("\/update\/:uid", requireAccountManagement, updateUser\)/,
+  ]) assert.match(source, route);
+});
+
+test("sensitive secondary route groups have their expected guards and uploads", () => {
+  const index = fs.readFileSync(path.resolve(__dirname, "../../index.js"), "utf8");
+  assert.match(index, /app\.use\("\/photo-to-text", apiLimiter, authMiddleware,/);
+  assert.match(index, /safeUseRoute\("\/bulk-upload", authMiddleware, requireGuidanceRole,/);
+  assert.match(index, /safeUseRoute\("\/incidentReport", authMiddleware, apiLimiter, incidentReportRoute\)/);
+  assert.match(index, /safeUseRoute\("\/content", authMiddleware, apiLimiter, contentManagementRoute\)/);
+  const incident = fs.readFileSync(path.resolve(__dirname, "../../firestore/main/routes/incidentReportRoute.js"), "utf8");
+  assert.match(incident, /router\.post\("\/add", requireStudent, upload\("attachments"\)/);
+  assert.match(incident, /router\.get\('\/getAll', requireGuidanceRole/);
+  const content = fs.readFileSync(path.resolve(__dirname, "../../firestore/main/routes/contentManagementRoute.js"), "utf8");
+  assert.match(content, /req\.path === "\/wellness\/get" && req\.user\?\.role === "Student"/);
+  const version = fs.readFileSync(path.resolve(__dirname, "../../firestore/main/routes/assessmentVersionHistoryRoute.js"), "utf8");
+  assert.match(version, /router\.post\("\/add", requireGuidanceRole, addVersion\)/);
+  const upload = fs.readFileSync(path.resolve(__dirname, "../../firestore/main/routes/uploadRoute.js"), "utf8");
+  assert.match(upload, /router\.use\(requireGuidanceRole\)/);
+  const referral = fs.readFileSync(path.resolve(__dirname, "../../firestore/main/routes/referralRoute.js"), "utf8");
+  assert.match(referral, /requireRole\(\["Teacher", "Admin", "Disciplinary", "Super Admin"\]\)/);
+});
+
+test("exported guidance and backup guards enforce their own role sets", () => {
+  for (const [middleware, roles] of [[requireGuidanceRole, ["Admin", "Disciplinary", "Super Admin"]], [requireBackupRole, ["Super Admin"]]]) {
+    const res = response(); let nextCalled = false;
+    middleware(request(), res, () => { nextCalled = true; });
+    assert.equal(res.statusCode, 401);
+    assert.equal(nextCalled, false);
+    for (const role of ["Teacher", "Student"]) {
+      const denied = response();
+      middleware(request({ user: { uid: "u", role } }), denied, () => assert.fail("disallowed role must not pass"));
+      assert.equal(denied.statusCode, 403);
+    }
+    for (const role of roles) {
+      let allowed = false;
+      middleware(request({ user: { uid: "u", role } }), response(), () => { allowed = true; });
+      assert.equal(allowed, true);
+    }
+  }
 });

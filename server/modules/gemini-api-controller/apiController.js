@@ -1,17 +1,24 @@
 const express = require('express');
 const router = express.Router();
 const axios = require('axios');
+const Joi = require('joi');
+const { requireGuidanceRole } = require('../../middleware/rbac');
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY; 
 
 const API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent';
 
-router.post('/interpret', async (req, res) => {
-    const { question, stats } = req.body;
+const interpretSchema = Joi.object({
+    question: Joi.string().trim().min(1).max(500).required(),
+    stats: Joi.object().pattern(/^[^\u0000-\u001f]{1,200}$/, Joi.number().min(0).max(100)).min(1).max(50).required(),
+}).unknown(false);
 
-    if (!question || !stats) {
+router.post('/interpret', requireGuidanceRole, async (req, res) => {
+    const { error, value } = interpretSchema.validate(req.body, { abortEarly: false });
+    if (error || Buffer.byteLength(JSON.stringify(value || {}), 'utf8') > 16 * 1024) {
         return res.status(400).json({ error: "Missing 'question' or 'stats' in request body." });
     }
+    const { question, stats } = value;
 
     const systemPrompt = "You are an experienced data analyst specializing in educational psychology and student wellness. Your task is to interpret survey data and provide a concise, actionable summary tailored for a high school guidance counselor. Focus on identifying key trends, anomalies, and areas requiring immediate attention. Based on the most common responses, provide specific recommendations to address prevalent student needs and improve wellness. The output must be professional and straightforward. Make it brief and summarized in 2-3 sentences";
 
@@ -46,7 +53,7 @@ router.post('/interpret', async (req, res) => {
                 return res.json({ interpretation });
             }
         } catch (err) {
-            console.error(`Attempt ${i + 1} failed:`, err.message);
+            console.error(`Gemini request attempt ${i + 1} failed`, { code: err.code || "provider_error" });
             if (i < MAX_RETRIES - 1) {
                 await new Promise(resolve => setTimeout(resolve, Math.pow(2, i) * 1000));
             }

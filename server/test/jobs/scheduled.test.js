@@ -15,13 +15,13 @@ function loadMocked(requests) {
 }
 
 test("backup lock skips active runs, recovers expired leases, streams compatible JSON, and cleans files", async () => {
-  const state = { lock: null, scheduleWrites: 0, collections: [{ id: "things", docs: [{ id: "x", data: { n: 1 } }] }, { id: "backupSettings", docs: [{ id: "lock", data: { ownerId: "secret" } }] }], failUpload: false };
+  const state = { lock: null, scheduleWrites: 0, replaceLockDuringBackup: false, collections: [{ id: "things", docs: Array.from({ length: 401 }, (_, i) => ({ id: String(i).padStart(3, "0"), data: { n: i } })) }, { id: "backupSettings", docs: [{ id: "lock", data: { ownerId: "secret" } }] }], failUpload: false };
   const lockRef = { path: "backupSettings/lock" };
   const scheduleRef = { path: "backupSettings/schedule" };
   const db = {
     collection(name) { return { doc(id) { const ref = { path: `${name}/${id}` }; if (ref.path === lockRef.path) Object.assign(ref, lockRef); if (ref.path === scheduleRef.path) Object.assign(ref, scheduleRef); return { ...ref, get: async () => ({ exists: Boolean(state.lock), data: () => state.lock }), set: async () => {}, update: async () => {} }; }, where() { return this; }, async get() { return { empty: true, forEach() {} }; }, add: async () => ({ id: "log" }) }; },
     async runTransaction(fn) { const tx = { get: async () => ({ exists: Boolean(state.lock), data: () => state.lock }), set: (ref, value) => { if (ref.path === lockRef.path) state.lock = value; else state.scheduleWrites++; }, delete: (ref) => { if (ref.path === lockRef.path) state.lock = null; } }; return fn(tx); },
-    async listCollections() { return state.collections.map((c) => { let called = false; return { id: c.id, orderBy() { return this; }, limit() { return this; }, startAfter() { return this; }, async get() { if (called) return { empty: true, docs: [] }; called = true; return { empty: !c.docs.length, docs: c.docs.map((d) => ({ id: d.id, data: () => d.data })) }; } }; }); },
+    async listCollections() { if (state.replaceLockDuringBackup) { state.replaceLockDuringBackup = false; state.lock = { ownerId: "Run B", status: "in-progress", leaseUntil: new Date(Date.now() + 60000).toISOString() }; } return state.collections.map((c) => { let cursor = null; let pageSize = 400; return { id: c.id, orderBy() { return this; }, limit(size) { pageSize = size; return this; }, startAfter(doc) { cursor = doc.id; return this; }, async get() { const start = cursor ? c.docs.findIndex((doc) => doc.id === cursor) + 1 : 0; const page = c.docs.slice(start, start + pageSize); return { empty: !page.length, docs: page.map((d) => ({ id: d.id, data: () => d.data })) }; } }; }); },
   };
   const tmpRoot = path.join(__dirname, "..", "..", "tmp");
   const beforeFiles = new Set(fs.readdirSync(tmpRoot));
@@ -35,9 +35,17 @@ test("backup lock skips active runs, recovers expired leases, streams compatible
   assert.equal(state.scheduleWrites, 0);
   state.lock.leaseUntil = new Date(0).toISOString();
   assert.equal((await controller.runBackup({ nextBackup })).success, true);
-  assert.deepEqual(state.json, { things: [{ id: "x", data: { n: 1 } }] });
+  assert.equal(state.json.things.length, 401);
+  assert.deepEqual(state.json.things[0], { id: "000", data: { n: 0 } });
+  assert.deepEqual(state.json.things.at(-1), { id: "400", data: { n: 400 } });
   assert.equal(state.lock, null);
   assert.equal(state.scheduleWrites, 1);
+  state.replaceLockDuringBackup = true;
+  const runBNext = new Date("2040-01-01T00:00:00Z");
+  assert.equal((await controller.runBackup({ nextBackup: runBNext })).success, true);
+  assert.equal(state.lock.ownerId, "Run B");
+  assert.equal(state.scheduleWrites, 1);
+  state.lock = null;
   state.failUpload = true;
   const oldLog = console.log; const oldError = console.error;
   console.log = () => {}; console.error = () => {};

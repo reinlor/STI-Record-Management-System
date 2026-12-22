@@ -22,9 +22,8 @@ function errorHandler(error, req, res, next) {
   if (status >= 500) {
     console.error("Request failed:", {
       method: req.method,
-      path: req.originalUrl,
+      path: req.path || req.originalUrl,
       code: error?.code,
-      message: error?.message,
     });
   }
 

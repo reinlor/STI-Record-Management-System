@@ -34,6 +34,10 @@ const {
 const upload = makeSecureUpload({ storage: multer.memoryStorage(), maxFileBytes: 20 * 1024 * 1024, maxFiles: 1, allowedExtensions: ['.pdf'] });
 
 const router = express.Router();
+const { requireGuidanceRole } = require("../../../middleware/rbac");
+router.use((req, res, next) => req.method === "GET" && req.path === "/wellness/get" && req.user?.role === "Student"
+  ? next()
+  : requireGuidanceRole(req, res, next));
 
 router.post("/announcement/add", addAnnouncement);
 router.post("/program/add", addProgram);

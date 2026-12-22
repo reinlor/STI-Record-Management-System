@@ -35,7 +35,7 @@ function createFirestore(seed = {}) {
           let rows = [...docs].map(([id, data]) => ({ id, data, ref: makeRef(id) }));
           for (const constraint of constraints) if (typeof constraint === "function") rows = rows.filter(constraint);
           for (const constraint of constraints) if (constraint.order) rows.sort((a, b) => String(a.data[constraint.order] ?? a.id).localeCompare(String(b.data[constraint.order] ?? b.id)) * (constraint.direction === "desc" ? -1 : 1));
-          if (cursor) rows = rows.slice(rows.findIndex((row) => row.id === cursor) + 1);
+          if (cursor) { const cursorIndex = rows.findIndex((row) => row.id === cursor); if (cursorIndex >= 0) rows = rows.slice(cursorIndex + 1); }
           const limit = constraints.find((item) => item.limit)?.limit;
           if (limit) rows = rows.slice(0, limit);
           return { docs: rows.map(({ id, data, ref }) => ({ id, ref, data: () => data, get: (field) => data[field] })), empty: rows.length === 0, forEach(fn) { this.docs.forEach(fn); } };
@@ -49,7 +49,7 @@ function createFirestore(seed = {}) {
   };
   return {
     collection,
-    async runTransaction(fn) { const writes = []; const tx = { get: (ref) => ref.get(), create: (ref, value) => writes.push(() => ref.set(value)), set: (ref, value, options) => writes.push(() => ref.set(value, options)), update: (ref, value) => writes.push(() => ref.update(value)), delete: (ref) => writes.push(() => ref.delete()) }; const result = await fn(tx); for (const write of writes) await write(); return result; },
+    async runTransaction(fn) { const writes = []; const tx = { get: (ref) => ref.get(), create: (ref, value) => writes.push(async () => { if ((await ref.get()).exists) { const error = new Error("Document already exists"); error.code = 6; throw error; } await ref.set(value); }), set: (ref, value, options) => writes.push(() => ref.set(value, options)), update: (ref, value) => writes.push(() => ref.update(value)), delete: (ref) => writes.push(() => ref.delete()) }; const result = await fn(tx); for (const write of writes) await write(); return result; },
     batch() { const writes = []; return { set(ref, value, options) { writes.push(() => ref.set(value, options)); return this; }, update(ref, value) { writes.push(() => ref.update(value)); return this; }, delete(ref) { writes.push(() => ref.delete()); return this; }, async commit() { await Promise.all(writes.map((write) => write())); } }; },
   };
 }

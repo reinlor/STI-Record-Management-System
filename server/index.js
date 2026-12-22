@@ -165,11 +165,11 @@ safeUseRoute("/wellnessVersion", authMiddleware, apiLimiter, assessmentVersionHi
 safeUseRoute("/summary", authMiddleware, apiLimiter, surveyResponsesRoute);
 
 // Data & content
-safeUseRoute("/content", authMiddleware, requireGuidanceRole, apiLimiter, contentManagementRoute);
+safeUseRoute("/content", authMiddleware, apiLimiter, contentManagementRoute);
 safeUseRoute("/chartData", authMiddleware, requireGuidanceRole, apiLimiter, chartDataRoute);
 safeUseRoute("/notifications/self", authMiddleware, apiLimiter, notificationSelfRoute);
 safeUseRoute("/notifications", authMiddleware, requireGuidanceRole, apiLimiter, notificationRoute);
-safeUseRoute("/incidentReport", authMiddleware, requireGuidanceRole, apiLimiter, incidentReportRoute);
+safeUseRoute("/incidentReport", authMiddleware, apiLimiter, incidentReportRoute);
 
 // File management and misc
 safeUseRoute("/upload", authMiddleware, apiLimiter, uploadRoute);

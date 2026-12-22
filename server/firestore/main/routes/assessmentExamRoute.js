@@ -4,7 +4,7 @@ const router = express.Router();
 const { requireRole } = require("../../../middleware/rbac");
 const guidance = requireRole(["Admin", "Disciplinary", "Super Admin"]);
 const student = requireRole(["Student"]);
-router.use((req, res, next) => req.method === "GET" && req.path.startsWith("/survey/get/") ? student(req, res, next) : guidance(req, res, next));
+router.use((req, res, next) => req.method === "GET" && (req.path.startsWith("/survey/get/") || req.path === "/survey/getAll") ? (req.user?.role === "Student" ? student(req, res, next) : guidance(req, res, next)) : guidance(req, res, next));
 
 const {
   createSurvey,
