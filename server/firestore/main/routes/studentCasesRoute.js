@@ -3,6 +3,8 @@ const multer = require("multer");
 const path = require("path");
 const { addViolation, deleteViolation, getAllViolations, getViolations, updateViolation } = require("../controller/studentCasesController");
 const router = express.Router();
+const { requireGuidanceRole } = require("../../../middleware/rbac");
+router.use(requireGuidanceRole);
 
 const upload = multer({ dest: path.join(__dirname, "../uploads") });
 

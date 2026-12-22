@@ -6,6 +6,12 @@ const path = require("path");
 const { addStudent, getStudents, updateStudent, getStudent, getActiveStudent, getArchivedStudent, archiveStudent, restoreStudent, searchStudent, checkStudentNumber, checkEmail } = require("../controller/studentController.js");
 
 const upload = multer({ dest: path.join(__dirname, "../uploads") });
+const { requireGuidanceRole } = require("../../../middleware/rbac");
+const { isOwner } = require("../../../middleware/securityPolicy");
+router.use((req, res, next) => {
+  if (req.user?.role === "Student" && req.method === "GET" && req.path === `/get/${req.user.uid}` && isOwner(req, req.user.uid)) return next();
+  return requireGuidanceRole(req, res, next);
+});
 
 router.get("/", getStudents);                       // For retrieving all student data
 router.get("/get/:sid", getStudent);                // For retrieving student data by ID

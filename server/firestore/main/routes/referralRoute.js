@@ -11,13 +11,17 @@ const {
 } = require("../controller/referralController");
 
 const router = express.Router();
+const { requireRole } = require("../../../middleware/rbac");
+const { isOwner } = require("../../../middleware/securityPolicy");
+const guidance = requireRole(["Admin", "Disciplinary", "Super Admin"]);
+const teacher = requireRole(["Teacher"]);
 
-router.post("/add", addReferral); // For creating new Referral submission
-router.put("/update/:id", updateReferral); // For updating Referral submission
-router.get("/getAll", getAllReferral); // For retrieving all Referral submission
-router.get("/get/:id", getReferral); // For retrieving a specific Referral submission by ID
-router.get("/get/employee/:employeeID", getReferralById); // For retrieving a specific Referral submission by ID
-router.put("/cancel/:referralId", cancelReferral); // For cancelling a specific Referral submission
-router.post("/followup/:referralId", followUpReferral); // For follow-up on referrals
+router.post("/add", teacher, addReferral);
+router.put("/update/:id", guidance, updateReferral);
+router.get("/getAll", guidance, getAllReferral);
+router.get("/get/:id", guidance, getReferral);
+router.get("/get/employee/:employeeID", (req, res, next) => req.user.role === "Teacher" && !isOwner(req, req.params.employeeID) ? res.status(403).json({error:"Insufficient permissions"}) : next(), getReferralById);
+router.put("/cancel/:referralId", requireRole(["Teacher", "Admin", "Disciplinary", "Super Admin"]), cancelReferral);
+router.post("/followup/:referralId", teacher, followUpReferral);
 
 module.exports = router;

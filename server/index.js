@@ -11,7 +11,7 @@ const authMiddleware = require("./authentication");
 const securityHeaders = require("./securityHeader");
 const requestSanitizer = require("./middleware/requestSanitizer");
 const errorHandler = require("./middleware/errorHandler");
-const { requireGuidanceRole } = require("./middleware/rbac");
+const { requireGuidanceRole, requireBackupRole } = require("./middleware/rbac");
 
 const userRoute = require("./firestore/main/routes/userRoute");
 const studentRoute = require("./firestore/main/routes/studentRoute");
@@ -33,6 +33,8 @@ const surveyResponsesRoute = require("./firestore/main/routes/surveyResponseRout
 const configRoutes = require("./firestore/main/routes/firebaseClientConfigRoute");
 const geminiApi = require('./modules/gemini-api-controller/apiController');
 const userController = require("./firestore/main/controller/userController")
+const resetEmailLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, keyGenerator: (req) => String(req.body?.email || "").trim().toLowerCase() || "invalid-email", standardHeaders: true, legacyHeaders: false });
+const resetIpLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false });
 
 const app = express();
 app.disable("x-powered-by");
@@ -144,7 +146,7 @@ safeUseRoute("/firebase", publicLimiter, configRoutes);
 
 // Authenticated routes
 app.use("/user", authLimiter, userRoute);
-app.use("/reset-password", apiLimiter, userController.resetPassword)
+app.post("/reset-password", resetIpLimiter, resetEmailLimiter, userController.resetPassword)
 app.use("/student", apiLimiter, authMiddleware, studentRoute);
 app.use("/cases", apiLimiter, authMiddleware, studentCaseRoute);
 app.use("/slip", apiLimiter, authMiddleware, slipRoute);
@@ -179,13 +181,13 @@ safeUseRoute("/batch-update", authMiddleware, requireGuidanceRole, apiLimiter,
 // Reports, summaries, backups
 safeUseRoute("/generate", authMiddleware, apiLimiter,
   deferredRoute(() => require("./modules/summary-generation/SummaryRoute")));
-safeUseRoute("/backup", authMiddleware, requireGuidanceRole, apiLimiter,
+safeUseRoute("/backup", authMiddleware, requireBackupRole, apiLimiter,
   deferredRoute(() => require("./firestore/backup/routes/backupRoute")));
-safeUseRoute("/api/backup", authMiddleware, requireGuidanceRole, apiLimiter,
+safeUseRoute("/api/backup", authMiddleware, requireBackupRole, apiLimiter,
   deferredRoute(() => require("./firestore/backup/routes/backupRoute")));
-safeUseRoute("/api/restore", authMiddleware, requireGuidanceRole, apiLimiter,
+safeUseRoute("/api/restore", authMiddleware, requireBackupRole, apiLimiter,
   deferredRoute(() => require("./firestore/backup/routes/restoreRoutes")));
-safeUseRoute("/restore", authMiddleware, requireGuidanceRole, apiLimiter,
+safeUseRoute("/restore", authMiddleware, requireBackupRole, apiLimiter,
   deferredRoute(() => require("./firestore/backup/routes/restoreRoutes")));
 
 // Global fallback limiter

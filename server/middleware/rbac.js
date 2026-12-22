@@ -1,4 +1,8 @@
-const guidanceRoles = ["Admin", "Disciplinary", "Super Admin", "Teacher"];
+const guidanceRoles = ["Admin", "Disciplinary", "Super Admin"];
+const accountManagementRoles = ["Admin", "Super Admin"];
+const backupRoles = ["Super Admin"];
+const studentRoles = ["Student"];
+const teacherRoles = ["Teacher"];
 
 function requireRole(roles) {
   const allowedRoles = Array.isArray(roles) ? roles : [roles];
@@ -18,6 +22,14 @@ function requireRole(roles) {
 
 module.exports = {
   guidanceRoles,
+  accountManagementRoles,
+  backupRoles,
+  studentRoles,
+  teacherRoles,
   requireGuidanceRole: requireRole(guidanceRoles),
+  requireAccountManagement: requireRole(accountManagementRoles),
+  requireBackupRole: requireRole(backupRoles),
+  requireStudent: requireRole(studentRoles),
+  requireTeacher: requireRole(teacherRoles),
   requireRole,
 };

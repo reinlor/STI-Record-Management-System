@@ -1,6 +1,9 @@
 const { getUserCollection } = require("../models/userModel.js");
 const { admin } = require("../../../firebase");
 const myAdmin = require("firebase-admin");
+const { sendPasswordResetEmail } = require("../../../modules/email/emailController");
+const { createPasswordResetHandler } = require("../../../modules/email/passwordReset");
+const { canAssignRole, pickEditableUserFields } = require("../../../middleware/securityPolicy");
 
 const addAuditLog = async (processedBy, uid, position, action) => {
   try {
@@ -21,9 +24,7 @@ const getUsers = async (req, res) => {
   try {
     const snapshot = await getUserCollection().get();
 
-    const users = snapshot.docs.map((doc) => ({
-      ...doc.data(),
-    }));
+    const users = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 
     res.status(200).send(users);
   } catch (error) {
@@ -60,11 +61,16 @@ const addUser = async (req, res) => {
   try {
     const {
       displayName, email, password, role, uid,
-      processedBy, processedUID, processedPosition, processedRole,
-      ...additionalUserData } = req.body;
+      } = req.body;
 
     if (!uid || !email || !password) {
       return res.status(400).json({ error: "Missing required fields: uid, email, and password." });
+    }
+    if (!canAssignRole(req.user.role, role)) {
+      if (["Admin", "Super Admin"].includes(role) && req.user.role !== "Super Admin") {
+        return res.status(403).json({ error: "Only a Super Admin may assign privileged roles" });
+      }
+      return res.status(400).json({ error: "Invalid role" });
     }
 
     const userRecord = await admin.auth().createUser({
@@ -89,7 +95,6 @@ const addUser = async (req, res) => {
         displayName: displayName,
         email: email,
         role: role,
-        ...additionalUserData,
       });
 
     res.status(201).json({
@@ -98,9 +103,7 @@ const addUser = async (req, res) => {
     });
 
     // Audit Log
-    if (processedRole === "Admin") {
-      await addAuditLog(processedBy, processedUID, processedPosition, "Added a new user");
-    }
+    await addAuditLog(req.user.name || req.user.email || req.user.uid, req.user.uid, req.user.role, "Added a new user");
   } catch (error) {
     console.error("Registration error:", error);
     res.status(500).json({ error: error.message });
@@ -111,20 +114,24 @@ const addUser = async (req, res) => {
 const updateUser = async (req, res) => {
   try {
     const { uid } = req.params;
-    const {processedBy, processedUID, processedPosition, processedRole, ...updates} = req.body;
-    message = `Updated a user with an ID of ${uid}`
+    const updates = pickEditableUserFields(req.body);
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "role") && req.user.role !== "Super Admin") {
+      return res.status(403).json({ error: "Only a Super Admin may change roles" });
+    }
+    if (updates.role && !canAssignRole(req.user.role, updates.role)) return res.status(400).json({ error: "Invalid role" });
+    let message = `Updated a user with an ID of ${uid}`;
 
     if (!updates || Object.keys(updates).length === 0) {
       return res.status(400).json({ error: "No update data provided" });
     }
     const studentRef = getUserCollection().doc(uid);
 
-    if (updates.isArchived) {
-      await admin.auth().updateUser(uid, { disabled: true });
-      message += " (Archived)"
-    } else {
-      await admin.auth().updateUser(uid, { disabled: false });
-    }
+    const authUpdates = {};
+    if (Object.prototype.hasOwnProperty.call(updates, "isArchived")) authUpdates.disabled = Boolean(updates.isArchived);
+    if (updates.displayName) authUpdates.displayName = updates.displayName;
+    if (updates.email) authUpdates.email = updates.email;
+    if (Object.keys(authUpdates).length) await admin.auth().updateUser(uid, authUpdates);
+    if (updates.isArchived) message += " (Archived)";
 
     const doc = await studentRef.get();
     if (!doc.exists) {
@@ -139,9 +146,7 @@ const updateUser = async (req, res) => {
       updates: updates,
     });
     // Audit Log
-    if (processedRole === "Admin") {
-      await addAuditLog(processedBy, processedUID, processedPosition, message);
-    }
+    await addAuditLog(req.user.name || req.user.email || req.user.uid, req.user.uid, req.user.role, message);
   } catch (error) {
     console.error("Update error:", error);
     res.status(500).json({ error: error.message });
@@ -268,20 +273,10 @@ const getSessionUser = async (req, res) => {
 };
 
 
-const resetPassword = async (req, res) => {
-  const { email } = req.body;
-  if (!email) {
-    return res.status(400).json({ error: "Email is required" });
-  }
-
-  try {
-    const link = await admin.auth().generatePasswordResetLink(email);
-    res.status(200).json(link);
-  } catch (error) {
-    console.error("Error sending password reset link:", error);
-    res.status(500).json({ error: "Failed to send password reset link" });
-  }
-};
+const resetPassword = createPasswordResetHandler({
+  generateLink: (email) => admin.auth().generatePasswordResetLink(email),
+  deliver: sendPasswordResetEmail,
+});
 
 module.exports = {
   getUsers,

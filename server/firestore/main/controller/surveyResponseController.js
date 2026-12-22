@@ -11,15 +11,15 @@ const normalizeAnswer = (a) => {
 // controllers/surveyResponseController.js
 const submitSurvey = async (req, res) => {
   try {
-    const { surveyName, responses, studentId = null, meta = null } = req.body;
+    const { surveyName, responses, meta = null } = req.body;
+    const studentId = req.user?.uid;
+    if (req.user?.role !== "Student") return res.status(403).json({ error: "Insufficient permissions" });
 
     if (!surveyName) return res.status(400).json({ error: "surveyName is required" });
     if (!Array.isArray(responses) || responses.length === 0)
       return res.status(400).json({ error: "responses (array) is required" });
 
-    if (!studentId) {
-      return res.status(400).json({ error: "studentId is required to prevent duplicates" });
-    }
+    if (req.user?.uid !== studentId || req.user?.role !== "Student") return res.status(403).json({ error: "Insufficient permissions" });
 
     // ✅ Check if student already submitted this survey
     const existing = await getSurveyResponsesCollection()

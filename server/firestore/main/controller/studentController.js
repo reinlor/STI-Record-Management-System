@@ -335,12 +335,12 @@ const addStudent = async (req, res) => {
   let publicIds = [];
 
   try {
-    const { 
-      processedBy,
-      uid,
-      position,
-      role, 
-      ...data } = req.body;
+    const data = { ...req.body };
+    for (const field of ["processedBy", "uid", "position", "role"]) delete data[field];
+    const processedBy = req.user.name || req.user.email || req.user.uid;
+    const uid = req.user.uid;
+    const position = req.user.role;
+    const role = req.user.role;
     const { error, value: newStudent } = studentSchema.validate(data);
     if (error) {
       return res.status(400).json({ error: error.details[0].message });
@@ -478,12 +478,12 @@ const updateStudent = async (req, res) => {
 
   try {
     const { sid } = req.params;
-    const { 
-      processedBy,
-      uid,
-      position,
-      role, 
-      ...updates } = req.body;
+    const updates = { ...req.body };
+    const processedBy = req.user.name || req.user.email || req.user.uid;
+    const uid = req.user.uid;
+    const position = req.user.role;
+    const role = req.user.role;
+    for (const field of ["processedBy", "uid", "position", "role"]) delete updates[field];
 
     if (typeof updates.health === "string") {
       try {
@@ -650,12 +650,10 @@ const updateStudent = async (req, res) => {
 const archiveStudent = async (req, res) => {
   try {
     const { sid } = req.params;
-    const {
-      processedBy,
-      uid,
-      position,
-      role
-    } = req.body;
+    const processedBy = req.user.name || req.user.email || req.user.uid;
+    const uid = req.user.uid;
+    const position = req.user.role;
+    const role = req.user.role;
     const studentRef = getStudentCollection().doc(sid);
 
     const doc = await studentRef.get();
@@ -713,12 +711,10 @@ const archiveStudent = async (req, res) => {
 const restoreStudent = async (req, res) => {
   try {
     const { sid } = req.params;
-    const {
-      processedBy,
-      uid,
-      position,
-      role
-    } = req.body;
+    const processedBy = req.user.name || req.user.email || req.user.uid;
+    const uid = req.user.uid;
+    const position = req.user.role;
+    const role = req.user.role;
     const studentRef = getStudentCollection().doc(sid);
 
     const doc = await studentRef.get();
