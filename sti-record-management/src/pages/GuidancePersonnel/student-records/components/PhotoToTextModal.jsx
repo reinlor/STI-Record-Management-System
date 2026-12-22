@@ -1,6 +1,6 @@
 import React, { useState, useContext } from 'react';
 import axios from 'axios';
-import { X, Check, Eye, EyeOff } from 'lucide-react';
+import { X, Check } from 'lucide-react';
 import { toast } from 'react-toastify';
 import { AuthContext } from "../../../../AuthProvider.jsx";
 
@@ -76,8 +76,6 @@ const PhotoToTextModal = ({ visible, onClose, onOCRSuccess }) => {
     const [ocrData, setOcrData] = useState(null);
     const [activeTab, setActiveTab] = useState('profile');
     const [isSaving, setIsSaving] = useState(false);
-    const [defaultPassword, setDefaultPassword] = useState('student1234');
-    const [showPassword, setShowPassword] = useState(false);
     const [scanProgress, setScanProgress] = useState(0);
     const [scanStatus, setScanStatus] = useState('Waiting for scan...');
     const { authData } = useContext(AuthContext);
@@ -296,8 +294,13 @@ const PhotoToTextModal = ({ visible, onClose, onOCRSuccess }) => {
         try {
             setIsSaving(true);
             const final = buildStudentPayload(ocrData);
-            await axios.post("/student/create", final);
-            toast.success("Student created successfully.");
+            const response = await axios.post("/student/create", final);
+            if (!response.data?.passwordResetEmailSent) {
+                toast.error("Student record and account were created, but the setup email failed to send. Verify the student's email address and have them use Forgot Password once delivery is ready. Contact IT if it keeps failing.");
+                setIsSaving(false);
+                return;
+            }
+            toast.success("Student record and account created. The password setup email was sent.");
             setTimeout(() => {
                 setOcrData(null);
                 setActiveTab('profile');
@@ -462,21 +465,8 @@ const PhotoToTextModal = ({ visible, onClose, onOCRSuccess }) => {
                                     <NestedInput value={ocrData.studentProfile.nationality} onChange={(v) => setNested('studentProfile.nationality', v)} />
                                 </div>
 
-                                {/* Default Password Section */}
                                 <div className="col-span-2 mt-4">
-                                    <label className="block text-sm font-medium text-[#0172bd]">Default Password</label>
-                                    <div className="mt-1 flex items-center">
-                                        <span className="block w-full h-8 rounded-md shadow-sm border-blue-300 focus:ring focus:ring-[#0172bd] hover:bg-gray-100 px-3 py-1 bg-gray-50 text-gray-900">
-                                            {showPassword ? defaultPassword : '******'}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowPassword(!showPassword)}
-                                            className="ml-2 text-gray-600 hover:text-gray-800 cursor-pointer"
-                                        >
-                                            {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                                        </button>
-                                    </div>
+                                    <p className="text-sm text-gray-700">The account gets a random password. First-time access details are sent by password setup email.</p>
                                 </div>
                             </div>
                         )}
