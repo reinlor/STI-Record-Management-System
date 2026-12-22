@@ -5,6 +5,7 @@ const { getNotificationCollection } = require("../models/notificationModel");
 const { getContentManagementCollection } = require("../models/contentManagementModel");
 const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 const admin = require("firebase-admin");
+const { respondWithError } = require("../../../middleware/errorHandler");
 
 // Referral Schema
 const referralSchema = Joi.object({
@@ -63,7 +64,7 @@ const addAuditLog = async (processedBy, uid, position, action) => {
       date: admin.firestore.FieldValue.serverTimestamp()
     });
   } catch (error) {
-    console.error("Error adding audit log:", error);
+    console.error("Error adding audit log:", { name: error?.name, code: error?.code });
   }
 };
 
@@ -111,8 +112,7 @@ const addReferral = async (req, res) => {
       message: `Referral form added successfully.`,
     });
   } catch (error) {
-    console.error(`Referral form error: ${error}`);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -244,8 +244,7 @@ const updateReferral = async (req, res) => {
       updates: updates,
     });
   } catch (error) {
-    console.error(`Referral form error: ${error}`);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -269,7 +268,7 @@ const cancelReferral = async (req, res) => {
 
     res.status(200).send({ message: `Referral ${referralId} has been successfully cancelled.` });
   } catch (error) {
-    res.status(500).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 }
 
@@ -291,8 +290,7 @@ const getAllReferral = async (req, res) => {
 
     res.status(200).json(referrals);
   } catch (error) {
-    console.error(`Referral form error: ${error}`);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -316,9 +314,7 @@ const getReferral = async (req, res) => {
 
     res.status(200).json(referralData);
   } catch (error) {
-    res.status(500).json({
-      error: `Error fetching the referral form: ${error.message}`,
-    });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -344,7 +340,7 @@ const getReferralById = async (req, res) => {
 
     res.status(200).json(referrals);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 }
 
@@ -406,8 +402,7 @@ const followUpReferral = async (req, res) => {
       followUpCount,
     });
   } catch (error) {
-    console.error("Follow-up error:", error);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 

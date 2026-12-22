@@ -13,6 +13,7 @@ const {
 const { getChartDataCollection } = require("../models/chartDataModel");
 const { getNotificationCollection } = require("../models/notificationModel.js");
 const { getContentManagementCollection } = require("../models/contentManagementModel.js");
+const { respondWithError } = require("../../../middleware/errorHandler");
 const addAuditLog = async (processedBy, uid, position, action) => {
   try {
     await admin.firestore().collection("auditLog").add({
@@ -23,7 +24,7 @@ const addAuditLog = async (processedBy, uid, position, action) => {
       date: admin.firestore.FieldValue.serverTimestamp()
     });
   } catch (error) {
-    console.error("Error adding audit log:", error);
+    console.error("Error adding audit log:", { name: error?.name, code: error?.code });
   }
 };
 // SLIPS / Passes Schema
@@ -178,10 +179,12 @@ const addAbsentSlip = async (req, res) => {
     // Clean up uploaded files if any error occurs
     if (uploadedPublicIds.length) {
       for (const public_id of uploadedPublicIds) {
-        await cloudinary.uploader.destroy(public_id);
+        await cloudinary.uploader.destroy(public_id).catch((cleanupError) => {
+          console.error("Slip cleanup failed:", { name: cleanupError?.name, code: cleanupError?.code });
+        });
       }
     }
-    res.status(500).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -202,7 +205,7 @@ const getAllAbsentSlip = async (req, res) => {
     }));
     res.status(200).send(absentSlips);
   } catch (error) {
-    res.status(404).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -228,7 +231,7 @@ const getAbsentSlip = async (req, res) => {
 
     res.status(200).send(absentSlips);
   } catch (error) {
-    res.status(404).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -258,7 +261,7 @@ const getAllSlips = async (req, res) => {
 
     res.status(200).json(allSlips);
   } catch (error) {
-    res.status(404).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -291,7 +294,7 @@ const getAllSlipsById = async (req, res) => {
 
     res.status(200).json(allSlips);
   } catch (error) {
-    res.status(404).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -425,7 +428,7 @@ const updateSlipStatus = async (req, res) => {
       await addAuditLog(name, req.user.uid, role, `Change a ${slipType} status of ID:${slipId} into ${status}`);
     }
   } catch (error) {
-    res.status(500).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -470,7 +473,7 @@ const cancelRequestSlip = async (req, res) => {
       .status(200)
       .send({ message: `Slip ${slipId} has been successfully cancelled.` });
   } catch (error) {
-    res.status(500).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -544,8 +547,7 @@ const followUpSlip = async (req, res) => {
       followUpCount,
     });
   } catch (error) {
-    console.error("Follow-up error:", error);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 

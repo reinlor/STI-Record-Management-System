@@ -100,3 +100,29 @@ test("missing roles and lookup failures are not cached", async () => {
   finally { console.warn = oldWarn; }
   assert.equal(reads, 2);
 });
+
+test("stale privileged custom claims cannot override downgraded or missing Firestore role", async () => {
+  const db = createFirestore({ users: { "downgraded-user": { role: "Student" } } });
+  const authClient = fakeAuth({
+    staleClaim: { uid: "downgraded-user", role: "Admin", customClaims: { role: "Super Admin" } },
+    staleMissing: { uid: "deleted-user", role: "Admin", customClaims: { role: "Admin" } },
+  });
+  const auth = loadAuth({ auth: () => authClient, firestore: () => db });
+
+  const downgradedReq = request({ headers: { authorization: "Bearer staleClaim" } });
+  let nextCalled = false;
+  await auth(downgradedReq, response(), () => { nextCalled = true; });
+  assert.equal(nextCalled, true);
+  assert.equal(downgradedReq.user.role, "Student");
+
+  const denied = response();
+  requireRole(["Admin", "Disciplinary", "Super Admin"])(downgradedReq, denied, () => assert.fail("downgraded user must be denied"));
+  assert.equal(denied.statusCode, 403);
+
+  const missingReq = request({ headers: { authorization: "Bearer staleMissing" } });
+  await auth(missingReq, response(), () => {});
+  assert.equal(missingReq.user.role, undefined);
+  const deniedMissing = response();
+  requireRole(["Admin"])(missingReq, deniedMissing, () => assert.fail("missing Firestore user must be denied"));
+  assert.equal(deniedMissing.statusCode, 403);
+});

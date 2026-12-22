@@ -16,9 +16,24 @@ const addAuditLog = async (processedBy, uid, position, action) => {
       date: myAdmin.firestore.FieldValue.serverTimestamp()
     });
   } catch (error) {
-    console.error("Error adding audit log:", error);
+    console.error("Error adding audit log:", { name: error?.name, code: error?.code });
   }
 };
+
+async function safeRevokeRefreshTokens(uid) {
+  if (!uid) return;
+  try {
+    const auth = admin.auth();
+    if (typeof auth?.revokeRefreshTokens === "function") {
+      await auth.revokeRefreshTokens(uid);
+    }
+  } catch (error) {
+    console.error("Failed to revoke refresh tokens:", {
+      name: error?.name,
+      code: error?.code,
+    });
+  }
+}
 
 // Controller Function to retrieve all users
 const getUsers = async (req, res) => {
@@ -142,7 +157,13 @@ const updateUser = async (req, res) => {
       return res.status(404).json({ error: "Student not found" });
     }
 
+    const previousRole = doc.data()?.role;
     await studentRef.set(updates, { merge: true });
+
+    if (Object.prototype.hasOwnProperty.call(updates, "role") && updates.role !== previousRole) {
+      invalidateUserRoleCache(uid);
+      await safeRevokeRefreshTokens(uid);
+    }
 
     res.status(200).json({
       message: "Student updated successfully",
@@ -174,6 +195,8 @@ const deleteUser = async (req, res) => {
     if (!uid) {
       return res.status(400).send({ error: "UID missing in user document" });
     }
+
+    await safeRevokeRefreshTokens(uid);
 
     try {
       await admin.auth().deleteUser(uid);

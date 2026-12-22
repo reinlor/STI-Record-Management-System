@@ -137,3 +137,59 @@ test("student-case and counseling routes block Students; teacher mutations remai
   assert.equal((await withRouter(teacher, "Teacher", "PUT", "/update/student-1", {})).status, 403);
   assert.equal((await withRouter(teacher, "Teacher", "GET", "/student-1")).status, 200);
 });
+
+test("studentRoute enforces explicit per-route authorization matrix including encoded and trailing-slash variants", async () => {
+  const controller = Object.fromEntries(
+    ["addStudent", "getStudents", "updateStudent", "getStudent", "getActiveStudent", "getArchivedStudent", "archiveStudent", "restoreStudent", "searchStudent", "checkStudentNumber", "checkEmail"]
+      .map((name) => [name, (_req, res) => res.json({ ok: name })])
+  );
+  const route = loadRoute("firestore/main/routes/studentRoute.js", { "../controller/studentController.js": controller });
+  const roles = ["Student", "Teacher", "Admin", "Super Admin"];
+  const selfPayload = { interests: { hobbies: ["chess"] } };
+  const matrix = [
+    // List / search / lifecycle / check routes — guidance only
+    ["GET", "/", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/active", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/active/", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/archived", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/archived/", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/search?name=al", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/search/?name=al", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/check/studentNumber/2026-0001", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/check/studentNumber/2026%2D0001/", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/check/email?email=a@b.edu", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/check/email/?email=a@b.edu", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["POST", "/create", { sid: "s-new" }, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["POST", "/create/", { sid: "s-new" }, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/archiveData/student-1", {}, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/archiveData/student%2D1/", {}, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/restoreData/student-1", {}, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/restoreData/student%2D1/", {}, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+
+    // Self-read routes (guidance or owning student)
+    ["GET", "/get/student-1", undefined, { Student: 200, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/get/student-1/", undefined, { Student: 200, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/get/student%2D1", undefined, { Student: 200, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/get/student%2D1/", undefined, { Student: 200, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/get/other", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/get/student%2D2", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["GET", "/get/%2e%2e%2fother", undefined, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+
+    // Self-update routes (guidance or owning student with allowlisted fields)
+    ["PUT", "/update/student-1", selfPayload, { Student: 200, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/update/student-1/", selfPayload, { Student: 200, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/update/student%2D1", selfPayload, { Student: 200, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/update/student%2D1/", selfPayload, { Student: 200, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/update/student-1", { isArchived: true }, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/update/student%2D1/", { studentProfile: { firstName: "Tamper" } }, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/update/other", selfPayload, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+    ["PUT", "/update/student%2D2", selfPayload, { Student: 403, Teacher: 403, Admin: 200, "Super Admin": 200 }],
+  ];
+
+  for (const [method, url, body, expectedByRole] of matrix) {
+    for (const role of roles) {
+      const result = await withRouter(route, role, method, url, body);
+      assert.equal(result.status, expectedByRole[role], `${role} ${method} ${url}`);
+    }
+  }
+});

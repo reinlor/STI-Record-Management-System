@@ -7,13 +7,21 @@ const { makeSecureUpload } = require("../../../middleware/secureUpload");
 const { addStudent, getStudents, updateStudent, getStudent, getActiveStudent, getArchivedStudent, archiveStudent, restoreStudent, searchStudent, checkStudentNumber, checkEmail } = require("../controller/studentController.js");
 
 const upload = makeSecureUpload({ storage: multer.diskStorage({ destination: path.join(__dirname, "../uploads"), filename: (_req, file, cb) => cb(null, `${Date.now()}-${Math.random().toString(16).slice(2)}${path.extname(file.originalname).toLowerCase()}`) }), maxFileBytes: 10 * 1024 * 1024, maxFiles: 5, maxTotalBytes: 30 * 1024 * 1024, allowedExtensions: ['.jpg', '.jpeg', '.png', '.pdf'] });
-const { requireGuidanceRole } = require("../../../middleware/rbac");
+const { guidanceRoles, requireGuidanceRole } = require("../../../middleware/rbac");
 const { isOwner } = require("../../../middleware/securityPolicy");
-router.use((req, res, next) => {
-  if (req.user?.role === "Student" && req.method === "GET" && req.path === `/get/${req.user.uid}` && isOwner(req, req.user.uid)) return next();
-  if (req.user?.role === "Student" && req.method === "PUT" && req.path === `/update/${req.user.uid}` && isOwner(req, req.user.uid)) return next();
-  return requireGuidanceRole(req, res, next);
-});
+
+function requireGuidanceOrStudentOwner(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ error: "Authentication required", status: 401 });
+  }
+  if (guidanceRoles.includes(req.user.role)) {
+    return next();
+  }
+  if (req.user.role === "Student" && isOwner(req, req.params.sid)) {
+    return next();
+  }
+  return res.status(403).json({ error: "Insufficient permissions", status: 403 });
+}
 
 const selfEditablePaths = new Set([
   "interests.sports", "interests.hobbies", "interests.talents", "interests.socioCivic", "interests.organization",
@@ -53,16 +61,16 @@ function allowStudentSelfUpdate(req, res, next) {
   return next();
 }
 
-router.get("/", getStudents);                       // For retrieving all student data
-router.get("/get/:sid", getStudent);                // For retrieving student data by ID
-router.get("/active", getActiveStudent);            // For retrieving student data by ID
-router.get("/archived", getArchivedStudent);        // For retrieving student data by ID
-router.post("/create", upload("attachments"), addStudent); // Accept up to 5 files
-router.put("/update/:sid", upload("attachments"), allowStudentSelfUpdate, updateStudent); // Guidance can manage records; students can update limited self-profile fields
-router.put("/archiveData/:sid", archiveStudent);      // For archiving student data
-router.put("/restoreData/:sid", restoreStudent);      // For archiving student data
-router.get("/search", searchStudent)                // For autofill search
-router.get("/check/studentNumber/:studentNumber", checkStudentNumber);  // For checking student number
-router.get("/check/email", checkEmail);   
+router.get("/", requireGuidanceRole, getStudents);                                                  // Guidance only: list all students
+router.get("/get/:sid", requireGuidanceOrStudentOwner, getStudent);                                  // Guidance or owning Student
+router.get("/active", requireGuidanceRole, getActiveStudent);                                        // Guidance only: list active students
+router.get("/archived", requireGuidanceRole, getArchivedStudent);                                    // Guidance only: list archived students
+router.post("/create", requireGuidanceRole, upload("attachments"), addStudent);                      // Guidance only: create student (up to 5 files)
+router.put("/update/:sid", requireGuidanceOrStudentOwner, upload("attachments"), allowStudentSelfUpdate, updateStudent); // Guidance can manage records; Students can update limited self-profile fields
+router.put("/archiveData/:sid", requireGuidanceRole, archiveStudent);                                // Guidance only: archive student
+router.put("/restoreData/:sid", requireGuidanceRole, restoreStudent);                                // Guidance only: restore student
+router.get("/search", requireGuidanceRole, searchStudent);                                           // Guidance only: autofill search
+router.get("/check/studentNumber/:studentNumber", requireGuidanceRole, checkStudentNumber);          // Guidance only: check student number
+router.get("/check/email", requireGuidanceRole, checkEmail);                                         // Guidance only: check email
 
 module.exports = router;

@@ -5,10 +5,11 @@ const Module = require("node:module");
 const path = require("node:path");
 const { response, request } = require("../helpers/fakes");
 
-function loadUserController() {
+function loadUserController({ revokeError = null } = {}) {
   const filename = path.resolve(__dirname, "../../firestore/main/controller/userController.js");
   const docs = new Map();
-  const authCalls = { created: [], updated: [], deleted: [] };
+  const authCalls = { created: [], updated: [], deleted: [], revoked: [] };
+  const cacheInvalidations = [];
   const users = { doc(uid) { return {
     get: async () => ({ id: uid, exists: docs.has(uid), data: () => docs.get(uid) }),
     set: async (value, options = {}) => docs.set(uid, options.merge ? { ...docs.get(uid), ...value } : value),
@@ -18,18 +19,22 @@ function loadUserController() {
     createUser: async (data) => { authCalls.created.push(data); return { uid: data.uid }; },
     updateUser: async (uid, data) => authCalls.updated.push({ uid, data }),
     deleteUser: async (uid) => authCalls.deleted.push(uid),
+    revokeRefreshTokens: async (uid) => {
+      authCalls.revoked.push(uid);
+      if (revokeError) throw revokeError;
+    },
   }) };
   const firestore = Object.assign(() => ({ collection: () => ({ add: async () => ({ id: "audit" }), orderBy() { return this; }, get: async () => ({ docs: [] }) }) }), { FieldValue: { serverTimestamp: () => "now" } });
   const original = Module._load;
   Module._load = function (name, parent, main) {
     if (name === "../models/userModel.js") return { getUserCollection: () => users };
     if (name === "../../../firebase") return { admin };
-    if (name === "../../../authentication") return { invalidateUserRoleCache() {} };
+    if (name === "../../../authentication") return { invalidateUserRoleCache: (uid) => cacheInvalidations.push(uid) };
     if (name === "firebase-admin") return { firestore };
     if (name === "../../../modules/email/emailController") return { sendPasswordResetEmail: async () => {} };
     return original.call(this, name, parent, main);
   };
-  try { delete require.cache[filename]; return { controller: require(filename), docs, authCalls }; }
+  try { delete require.cache[filename]; return { controller: require(filename), docs, authCalls, cacheInvalidations }; }
   finally { Module._load = original; }
 }
 
@@ -153,4 +158,63 @@ test("audit log is available to guidance roles and blocked for Teachers and Stud
     assert.equal(passed, false);
     assert.equal(res.statusCode, 403);
   }
+});
+
+test("role change and deleteUser revoke refresh tokens and tolerate revocation failures safely", async () => {
+  const { controller, docs, authCalls, cacheInvalidations } = loadUserController();
+  docs.set("user-role", { uid: "user-role", role: "Admin", displayName: "One" });
+
+  // Non-role update should not revoke refresh tokens
+  const sameRoleRes = response();
+  await controller.updateUser({
+    user: { uid: "root", role: "Super Admin" },
+    params: { uid: "user-role" },
+    body: { role: "Admin", displayName: "Two" },
+  }, sameRoleRes);
+  assert.equal(sameRoleRes.statusCode, 200);
+  assert.deepEqual(authCalls.revoked, []);
+
+  // Role downgrade revokes refresh tokens and invalidates cache
+  const changeRoleRes = response();
+  await controller.updateUser({
+    user: { uid: "root", role: "Super Admin" },
+    params: { uid: "user-role" },
+    body: { role: "Student" },
+  }, changeRoleRes);
+  assert.equal(changeRoleRes.statusCode, 200);
+  assert.deepEqual(authCalls.revoked, ["user-role"]);
+  assert.ok(cacheInvalidations.includes("user-role"));
+
+  // Delete revokes refresh tokens
+  const deleteRes = response();
+  await controller.deleteUser({ params: { uid: "user-role" } }, deleteRes);
+  assert.equal(deleteRes.statusCode, 200);
+  assert.deepEqual(authCalls.revoked, ["user-role", "user-role"]);
+
+  // Revocation error does not fail updateUser or deleteUser and logs only { name, code }
+  const secretError = Object.assign(new Error("firebase-admin-secret-token"), { code: "auth/internal-error" });
+  const failing = loadUserController({ revokeError: secretError });
+  failing.docs.set("target-2", { uid: "target-2", role: "Admin" });
+  const oldError = console.error;
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  try {
+    const updateRes = response();
+    await failing.controller.updateUser({
+      user: { uid: "root", role: "Super Admin" },
+      params: { uid: "target-2" },
+      body: { role: "Student" },
+    }, updateRes);
+    assert.equal(updateRes.statusCode, 200);
+
+    const delRes = response();
+    await failing.controller.deleteUser({ params: { id: "target-2" } }, delRes);
+    assert.equal(delRes.statusCode, 200);
+    assert.equal(failing.docs.has("target-2"), false);
+  } finally {
+    console.error = oldError;
+  }
+  assert.equal(logged.length, 2);
+  assert.equal(JSON.stringify(logged).includes("firebase-admin-secret-token"), false);
+  assert.deepEqual(logged[0][1], { name: "Error", code: "auth/internal-error" });
 });

@@ -25,9 +25,6 @@ async function verifyToken(token, isSessionCookie) {
 }
 
 async function resolveRole(decoded) {
-    const claimRole = decoded.role || decoded.customClaims?.role;
-    if (claimRole) return claimRole;
-
     const cachedRole = getCached(roleCache, decoded.uid);
     if (cachedRole) return cachedRole;
 

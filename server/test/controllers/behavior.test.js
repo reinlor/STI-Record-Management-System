@@ -89,22 +89,103 @@ test("valid upload is removed after successful response", async () => {
   });
 });
 
-test("summary sends only de-identified allowed fields and enforces payload schema", async () => {
+test("summary sends only strict allowlisted aggregate fields and drops free-text PII and unknown keys", async () => {
   let outbound;
   const handler = createGetSummary(async (_url, body) => {
     outbound = body;
     return { data: { choices: [{ message: { content: '{"shortSummary":"ok","detailedSummary":"ok"}' } }] } };
   });
-  const res = recorder();
-  await handler({ body: { allData: { studentName: "Alex Sample", email: "alex@example.com", sid: "1234567890", notes: "Call Alex Sample at 555-123-4567" }, slipData: [{ address: "42 Sample St", detail: "alex@example.com" }] } }, res);
-  assert.equal(res.statusCode, 200);
-  const sent = outbound.messages[0].content;
-  assert.equal(sent.includes("Alex Sample"), false);
-  assert.equal(sent.includes("alex@example.com"), false);
-  assert.equal(sent.includes("1234567890"), false);
-  assert.equal(sent.includes("42 Sample St"), false);
-  assert.match(sent, /\[STUDENT\]/);
-  assert.match(sent, /\[EMAIL\]/);
+
+  // Pure PII and free-text payloads are completely dropped
+  const piiRes = recorder();
+  await handler({
+    body: {
+      allData: {
+        studentName: "Alex Sample",
+        email: "alex@example.com",
+        sid: "1234567890",
+        notes: "Call Alex Sample at 555-123-4567",
+      },
+      slipData: [{ address: "42 Sample St", detail: "alex@example.com" }],
+    },
+  }, piiRes);
+  assert.equal(piiRes.statusCode, 200);
+  const piiSent = outbound.messages[0].content;
+  assert.equal(piiSent.includes("Alex Sample"), false);
+  assert.equal(piiSent.includes("alex@example.com"), false);
+  assert.equal(piiSent.includes("1234567890"), false);
+  assert.equal(piiSent.includes("42 Sample St"), false);
+  assert.equal(piiSent.includes('"notes"'), false);
+  assert.equal(piiSent.includes('"detail"'), false);
+  assert.equal(piiSent.includes("555-123-4567"), false);
+  assert.match(piiSent, /Violations:\n\{\}\n\nRequests:\n\[\]/);
+
+  // Adversarial nested unknown keys + PII inside allowed label/map keys are dropped while aggregates pass through
+  const advRes = recorder();
+  await handler({
+    body: {
+      allData: {
+        schoolYear: "2025-2026",
+        totalViolations: 12,
+        counts: {
+          Tardiness: 8,
+          "Dress Code": 4,
+          "alex@example.com": 1,
+          "2026-123456": 2,
+          "555-123-4567": 3,
+        },
+        nested: { secret: "top-secret-pii", narrativeReport: "Student met counselor" },
+        freeText: "Confidential narrative",
+      },
+      slipData: [
+        {
+          sid: "2026-0001",
+          name: "Taylor Private",
+          type: "Absent Slip",
+          status: "Pending",
+          schoolYear: "2025-2026",
+          date: "2026-01-15T08:00:00.000Z",
+          reason: "Sensitive medical explanation",
+          remarks: "Follow up by phone 0917-555-0199",
+          extra: { email: "taylor@example.edu" },
+        },
+        {
+          type: "Call 555-123-4567 immediately",
+          status: "taylor@example.edu",
+          schoolYear: "bad-year",
+          date: "not-a-date",
+        },
+      ],
+    },
+  }, advRes);
+  assert.equal(advRes.statusCode, 200);
+  const advSent = outbound.messages[0].content;
+  assert.match(advSent, /"totalViolations":12/);
+  assert.match(advSent, /"Tardiness":8/);
+  assert.match(advSent, /"Dress Code":4/);
+  assert.match(advSent, /"type":"Absent Slip"/);
+  assert.match(advSent, /"date":"2026-01-15"/);
+  for (const forbidden of [
+    "top-secret-pii",
+    "Student met counselor",
+    "Confidential narrative",
+    "Taylor Private",
+    "2026-0001",
+    "Sensitive medical explanation",
+    "0917-555-0199",
+    "taylor@example.edu",
+    "alex@example.com",
+    "2026-123456",
+    "555-123-4567",
+    "not-a-date",
+    "bad-year",
+    "nested",
+    "reason",
+    "remarks",
+  ]) {
+    assert.equal(advSent.includes(forbidden), false, `must drop ${forbidden}`);
+  }
+
   assert.equal((await (async () => { const bad = recorder(); await handler({ body: { allData: {}, slipData: {}, extra: "x" } }, bad); return bad; })()).statusCode, 400);
   const tooLarge = recorder();
   await handler({ body: { allData: { notes: "x".repeat(512 * 1024) }, slipData: [] } }, tooLarge);
