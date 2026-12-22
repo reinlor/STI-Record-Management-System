@@ -35,15 +35,18 @@ const updateOwnNotificationReadStatus = async (req, res) => {
         }
 
         const docRef = getNotificationCollection().doc(role);
-        const snapshot = await docRef.get();
-        const notifications = snapshot.exists ? snapshot.data()?.[uid] || [] : [];
-        const found = notifID ? notifications.some((item) => item.notifID === notifID) : true;
+        let updated;
+        let found = true;
+        const firestore = docRef.firestore || require("firebase-admin").firestore();
+        await firestore.runTransaction(async (tx) => {
+            const snapshot = await tx.get(docRef);
+            const notifications = snapshot.exists ? snapshot.data()?.[uid] || [] : [];
+            found = !notifID || notifications.some((item) => item.notifID === notifID);
+            if (!found) return;
+            updated = notifications.map((item) => !notifID || item.notifID === notifID ? { ...item, isRead } : item);
+            tx.set(docRef, { [uid]: updated }, { merge: true });
+        });
         if (!found) return res.status(404).json({ error: "Notification not found" });
-
-        const updated = notifications.map((item) =>
-            !notifID || item.notifID === notifID ? { ...item, isRead } : item
-        );
-        await docRef.set({ [uid]: updated }, { merge: true });
         return res.status(200).json({ notifications: updated });
     } catch (error) {
         console.error("Error updating own notification:", error);

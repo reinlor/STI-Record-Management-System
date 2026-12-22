@@ -143,22 +143,42 @@ const updateUser = async (req, res) => {
       return res.status(400).json({ error: "No update data provided" });
     }
     const studentRef = getUserCollection().doc(uid);
+    const doc = await studentRef.get();
+    if (!doc.exists) return res.status(404).json({ error: "Student not found" });
+    const priorData = doc.data() || {};
+    if (Object.prototype.hasOwnProperty.call(updates, "email") && !canAssignRole(req.user.role, priorData.role)) {
+      return res.status(403).json({ error: "Only a Super Admin may change this user's email" });
+    }
     invalidateUserRoleCache(uid);
 
     const authUpdates = {};
     if (Object.prototype.hasOwnProperty.call(updates, "isArchived")) authUpdates.disabled = Boolean(updates.isArchived);
     if (updates.displayName) authUpdates.displayName = updates.displayName;
     if (updates.email) authUpdates.email = updates.email;
-    if (Object.keys(authUpdates).length) await admin.auth().updateUser(uid, authUpdates);
+    let authUpdated = false;
+    const previousAuth = {};
+    if (Object.keys(authUpdates).length) {
+      const authUser = typeof admin.auth().getUser === "function" ? await admin.auth().getUser(uid) : priorData;
+      for (const key of Object.keys(authUpdates)) previousAuth[key] = authUser[key];
+      await admin.auth().updateUser(uid, authUpdates);
+      authUpdated = true;
+    }
     if (updates.isArchived) message += " (Archived)";
 
-    const doc = await studentRef.get();
-    if (!doc.exists) {
-      return res.status(404).json({ error: "Student not found" });
-    }
-
     const previousRole = doc.data()?.role;
-    await studentRef.set(updates, { merge: true });
+    try {
+      await studentRef.set(updates, { merge: true });
+    } catch (writeError) {
+      if (authUpdated) {
+        try {
+          const rollback = Object.fromEntries(Object.entries(previousAuth).filter(([, value]) => value !== undefined));
+          await admin.auth().updateUser(uid, rollback);
+        } catch (rollbackError) {
+          console.error("Auth rollback failed", { uid, code: rollbackError?.code, step: "restore-auth-after-firestore-failure" });
+        }
+      }
+      throw writeError;
+    }
 
     if (Object.prototype.hasOwnProperty.call(updates, "role") && updates.role !== previousRole) {
       invalidateUserRoleCache(uid);

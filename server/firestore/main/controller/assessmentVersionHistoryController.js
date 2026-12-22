@@ -5,7 +5,7 @@ const versionSchema = Joi.object({
     version: Joi.string().trim().min(1).max(80).required(),
     description: Joi.string().trim().max(2000).allow("").default(""),
     changes: Joi.array().items(Joi.string().trim().max(500)).max(100).default([]),
-}).unknown(false);
+}).unknown(false).required();
 
 // Controller function for adding new version
 const addVersion = async (req, res) => {

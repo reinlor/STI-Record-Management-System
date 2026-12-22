@@ -17,10 +17,10 @@ function loadRoute(relative, mocks = {}) {
   finally { Module._load = original; }
 }
 
-async function withRouter(router, role, method, url, body) {
+async function withRouter(router, role, method, url, body, uid = "student-1") {
   const app = express();
   app.use(express.json());
-  app.use((req, _res, next) => { req.user = { uid: "student-1", role }; next(); });
+  app.use((req, _res, next) => { req.user = { uid, role }; next(); });
   app.use(router);
   app.use((error, _req, res, _next) => res.status(500).json({ error: error.message }));
   const server = app.listen(0);
@@ -136,6 +136,34 @@ test("student-case and counseling routes block Students; teacher mutations remai
   const teacher = loadRoute("firestore/main/routes/teacherRoute.js", { "../controller/teacherController": { addTeacher: stub, updateTeacher: stub, getTeachers: stub, getTeacherByID: stub } });
   assert.equal((await withRouter(teacher, "Teacher", "PUT", "/update/student-1", {})).status, 403);
   assert.equal((await withRouter(teacher, "Teacher", "GET", "/student-1")).status, 200);
+});
+
+test("teacher self-read accepts decoded UID variants while list and mutations remain guidance-only", async () => {
+  const handler = (_req, res) => res.json({ ok: true });
+  const route = loadRoute("firestore/main/routes/teacherRoute.js", { "../controller/teacherController": { addTeacher: handler, updateTeacher: handler, getTeachers: handler, getTeacherByID: handler } });
+  assert.equal((await withRouter(route, "Teacher", "GET", "/student-1", undefined, "student-1")).status, 200);
+  assert.equal((await withRouter(route, "Teacher", "GET", "/%73tudent-1/", undefined, "student-1")).status, 200);
+  assert.equal((await withRouter(route, "Teacher", "GET", "/other", undefined, "student-1")).status, 403);
+  assert.equal((await withRouter(route, "Teacher", "GET", "/", undefined, "student-1")).status, 403);
+  assert.equal((await withRouter(route, "Teacher", "PUT", "/update/student-1", {}, "student-1")).status, 403);
+  assert.equal((await withRouter(route, "Teacher", "GET", "/%E0%A4%A", undefined, "student-1")).status, 400);
+});
+
+test("dashboard today counts accept timeCreated on ongoing cases", async () => {
+  const now = new Date();
+  const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 9)).toISOString();
+  const snap = (docs = []) => ({ docs, size: docs.length });
+  const route = loadRoute("firestore/main/routes/chartDataRoute.js", {
+    "../models/chartDataModel": { getChartDataCollection: () => ({ get: async () => snap() }) },
+    "../models/studentModel": { getStudentCollection: () => ({ get: async () => snap() }) },
+    "../models/studentCasesModel": { getViolationsCollection: () => ({ get: async () => snap([{ data: () => ({ status: "On-going", timeCreated: day }) }]) }) },
+    "../models/slipModel": { getAbsentSlipsCollection: () => ({ where: () => ({ get: async () => snap() }) }) },
+    "../models/incidentReportModel": { getIncidentReportCollection: () => ({ where: () => ({ get: async () => snap() }) }) },
+    "../models/referralModel": { getReferralFormCollection: () => ({ where: () => ({ get: async () => snap() }) }) },
+  });
+  const result = await withRouter(route, "Admin", "GET", "/counters");
+  assert.equal(result.status, 200);
+  assert.equal(result.body.today.onGoingCases, 1);
 });
 
 test("studentRoute enforces explicit per-route authorization matrix including encoded and trailing-slash variants", async () => {

@@ -97,7 +97,7 @@ const addReferral = async (req, res) => {
       isRead: false,
       notifID: `adminReferral-${existingAdminNotification.length + 1}`,
       type: 'Submission',
-      subject: `${req.body.referredBy} has submitted a referral`
+      subject: `${newReferral.referredBy} has submitted a referral`
     }
 
     const updatedAdminNotifications = [...existingAdminNotification, newAdminNotification]

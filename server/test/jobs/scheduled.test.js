@@ -15,44 +15,52 @@ function loadMocked(requests) {
 }
 
 test("backup lock skips active runs, recovers expired leases, streams compatible JSON, and cleans files", async () => {
-  const state = { lock: null, scheduleWrites: 0, replaceLockDuringBackup: false, collections: [{ id: "things", docs: Array.from({ length: 401 }, (_, i) => ({ id: String(i).padStart(3, "0"), data: { n: i } })) }, { id: "backupSettings", docs: [{ id: "lock", data: { ownerId: "secret" } }] }], failUpload: false };
+  const state = { lock: null, schedule: { schedule: "daily", updatedAt: "rev1", nextBackup: "old-deadline" }, scheduleWrites: 0, backupRecords: 0, uploads: 0, replaceLockDuringBackup: false, collections: [{ id: "things", docs: Array.from({ length: 401 }, (_, i) => ({ id: String(i).padStart(3, "0"), data: { n: i } })) }, { id: "backupSettings", docs: [{ id: "lock", data: { ownerId: "secret" } }] }], failUpload: false };
   const lockRef = { path: "backupSettings/lock" };
   const scheduleRef = { path: "backupSettings/schedule" };
   const db = {
-    collection(name) { return { doc(id) { const ref = { path: `${name}/${id}` }; if (ref.path === lockRef.path) Object.assign(ref, lockRef); if (ref.path === scheduleRef.path) Object.assign(ref, scheduleRef); return { ...ref, get: async () => ({ exists: Boolean(state.lock), data: () => state.lock }), set: async () => {}, update: async () => {} }; }, where() { return this; }, async get() { return { empty: true, forEach() {} }; }, add: async () => ({ id: "log" }) }; },
-    async runTransaction(fn) { const tx = { get: async () => ({ exists: Boolean(state.lock), data: () => state.lock }), set: (ref, value) => { if (ref.path === lockRef.path) state.lock = value; else state.scheduleWrites++; }, delete: (ref) => { if (ref.path === lockRef.path) state.lock = null; } }; return fn(tx); },
-    async listCollections() { if (state.replaceLockDuringBackup) { state.replaceLockDuringBackup = false; state.lock = { ownerId: "Run B", status: "in-progress", leaseUntil: new Date(Date.now() + 60000).toISOString() }; } return state.collections.map((c) => { let cursor = null; let pageSize = 400; return { id: c.id, orderBy() { return this; }, limit(size) { pageSize = size; return this; }, startAfter(doc) { cursor = doc.id; return this; }, async get() { const start = cursor ? c.docs.findIndex((doc) => doc.id === cursor) + 1 : 0; const page = c.docs.slice(start, start + pageSize); return { empty: !page.length, docs: page.map((d) => ({ id: d.id, data: () => d.data })) }; } }; }); },
+    collection(name) { return { doc(id) { const ref = { path: `${name}/${id}` }; if (ref.path === lockRef.path) Object.assign(ref, lockRef); if (ref.path === scheduleRef.path) Object.assign(ref, scheduleRef); return { ...ref, get: async () => ({ exists: Boolean(state.lock), data: () => state.lock }), set: async () => { if (name === "backups") state.backupRecords++; }, update: async () => {} }; }, where() { return this; }, async get() { return { empty: true, forEach() {} }; }, add: async () => ({ id: "log" }) }; },
+    async runTransaction(fn) { const tx = { get: async (ref) => ref.path === scheduleRef.path ? ({ exists: true, data: () => state.schedule }) : ({ exists: Boolean(state.lock), data: () => state.lock }), set: (ref, value) => { if (ref.path === lockRef.path) state.lock = value; else { state.scheduleWrites++; state.schedule = { ...state.schedule, ...value }; } }, delete: (ref) => { if (ref.path === lockRef.path) state.lock = null; } }; return fn(tx); },
+    async listCollections() { if (state.replaceLockDuringBackup) { state.replaceLockDuringBackup = false; state.lock = { ownerId: "Run B", status: "in-progress", leaseUntil: new Date(Date.now() + 60000).toISOString() }; state.schedule.updatedAt = "rev2"; } return state.collections.map((c) => { let cursor = null; let pageSize = 400; return { id: c.id, orderBy() { return this; }, limit(size) { pageSize = size; return this; }, startAfter(doc) { cursor = doc.id; return this; }, async get() { const start = cursor ? c.docs.findIndex((doc) => doc.id === cursor) + 1 : 0; const page = c.docs.slice(start, start + pageSize); return { empty: !page.length, docs: page.map((d) => ({ id: d.id, data: () => d.data })) }; } }; }); },
   };
   const tmpRoot = path.join(__dirname, "..", "..", "tmp");
   const beforeFiles = new Set(fs.readdirSync(tmpRoot));
-  const drive = { files: { async create({ media }) { const chunks = []; await new Promise((resolve, reject) => media.body.on("data", (chunk) => chunks.push(chunk)).on("end", resolve).on("error", reject)); state.json = JSON.parse(Buffer.concat(chunks).toString("utf8")); if (state.failUpload) throw Error("upload failure"); return { data: { id: "drive-id", name: path.basename(media.body.path), webViewLink: "link" } }; } } };
+  const drive = { files: { async create({ media }) { state.uploads++; const chunks = []; await new Promise((resolve, reject) => media.body.on("data", (chunk) => chunks.push(chunk)).on("end", resolve).on("error", reject)); state.json = JSON.parse(Buffer.concat(chunks).toString("utf8")); if (state.failUpload) throw Error("upload failure"); return { data: { id: "drive-id", name: path.basename(media.body.path), webViewLink: "link" } }; } } };
   const admin = { firestore: Object.assign(() => db, { FieldValue: { serverTimestamp: () => "now" } }) };
   class OAuth2 { setCredentials() {} }
   const controller = loadMocked({ entry: "../../firestore/backup/controller/backupController", "firebase-admin": admin, googleapis: { google: { auth: { OAuth2 }, drive: () => drive } } });
   state.lock = { ownerId: "held", status: "in-progress", leaseUntil: new Date(Date.now() + 60000).toISOString() };
   const nextBackup = new Date("2030-01-01T00:00:00Z");
-  assert.equal((await controller.runBackup({ nextBackup })).skipped, true);
+  assert.equal((await controller.runBackup({ nextBackup, schedule: "daily", updatedAt: "rev1", currentNextBackup: "old-deadline" })).skipped, true);
   assert.equal(state.scheduleWrites, 0);
   state.lock.leaseUntil = new Date(0).toISOString();
-  assert.equal((await controller.runBackup({ nextBackup })).success, true);
+  assert.equal((await controller.runBackup({ nextBackup, schedule: "daily", updatedAt: "rev1", currentNextBackup: "old-deadline" })).success, true);
   assert.equal(state.json.things.length, 401);
   assert.deepEqual(state.json.things[0], { id: "000", data: { n: 0 } });
   assert.deepEqual(state.json.things.at(-1), { id: "400", data: { n: 400 } });
   assert.equal(state.lock, null);
   assert.equal(state.scheduleWrites, 1);
+  const oldDocLimit = process.env.RESTORE_MAX_DOCS;
+  process.env.RESTORE_MAX_DOCS = "10";
+  const uploadsBeforeCap = state.uploads;
+  const recordsBeforeCap = state.backupRecords;
+  assert.equal((await controller.runBackup({ nextBackup, schedule: "daily", updatedAt: "rev1", currentNextBackup: "old-deadline" })).success, false);
+  assert.equal(state.uploads, uploadsBeforeCap);
+  assert.equal(state.backupRecords, recordsBeforeCap);
+  if (oldDocLimit === undefined) delete process.env.RESTORE_MAX_DOCS; else process.env.RESTORE_MAX_DOCS = oldDocLimit;
   state.replaceLockDuringBackup = true;
   const runBNext = new Date("2040-01-01T00:00:00Z");
-  assert.equal((await controller.runBackup({ nextBackup: runBNext })).success, true);
+  assert.equal((await controller.runBackup({ nextBackup: runBNext, schedule: "daily", updatedAt: "rev1", currentNextBackup: "old-deadline" })).success, true);
   assert.equal(state.lock.ownerId, "Run B");
   assert.equal(state.scheduleWrites, 1);
   state.lock = null;
   state.failUpload = true;
   const oldLog = console.log; const oldError = console.error;
   console.log = () => {}; console.error = () => {};
-  try { assert.equal((await controller.runBackup({ nextBackup })).success, false); }
+  try { assert.equal((await controller.runBackup({ nextBackup, schedule: "daily", updatedAt: "rev2", currentNextBackup: "old-deadline" })).success, false); }
   finally { console.log = oldLog; console.error = oldError; }
   assert.equal(state.lock, null);
-  assert.equal(state.scheduleWrites, 2);
+  assert.equal(state.scheduleWrites, 1);
   assert.deepEqual(fs.readdirSync(tmpRoot).filter((name) => !beforeFiles.has(name)), []);
 });
 
@@ -83,6 +91,40 @@ test("cleanup paginates over 500 docs, caps commits at 400, counts failures, and
   assert.deepEqual(state.batchSizes, [400, 250]);
   assert.ok(state.batchSizes.every((size) => size <= 400));
   assert.equal(documents.filter((d) => d.status === "Inactive").length, 250);
+});
+
+test("cleanup propagates RESOURCE_EXHAUSTED batch failures to Firestore retry handling", async () => {
+  let retrySawQuota = false;
+  const document = { id: "old", status: "Pending", timeCreated: new Date(0) };
+  const db = {
+    collection: () => ({ where() { return this; }, orderBy() { return this; }, limit() { return this; }, async get() { return { empty: false, docs: [{ id: document.id, ref: document, data: () => document }] }; } }),
+    batch() { return { update() {}, async commit() { throw Object.assign(new Error("quota"), { code: "RESOURCE_EXHAUSTED" }); } }; },
+  };
+  const serverPath = path.resolve(__dirname, "../../server.js");
+  const original = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "node-cron") return { schedule: () => ({ stop() {} }) };
+    if (request === "./firebase") return { admin: { firestore: { Timestamp: { fromDate: (date) => date } } } };
+    if (request === "./index") return { listen: () => ({ close() {} }) };
+    if (request === "./middleware/firestore") return { withFirestoreRetry: async (fn) => {
+      try { return await fn(db); }
+      catch (error) { retrySawQuota = error.code === "RESOURCE_EXHAUSTED"; throw error; }
+    } };
+    if (request === "./backupScheduler") return { initializeBackupScheduler: async () => {}, stopBackupScheduler() {} };
+    return original.call(this, request, parent, isMain);
+  };
+  const oldEnabled = process.env.ENABLE_CRON; const oldError = console.error;
+  process.env.ENABLE_CRON = "false"; console.error = () => {};
+  try {
+    delete require.cache[serverPath];
+    const server = require(serverPath);
+    await server.runScheduledCleanup();
+    assert.equal(retrySawQuota, true);
+  } finally {
+    Module._load = original; console.error = oldError;
+    if (oldEnabled === undefined) delete process.env.ENABLE_CRON; else process.env.ENABLE_CRON = oldEnabled;
+    delete require.cache[serverPath];
+  }
 });
 
 test("backup scheduler reads schedule once at boot, caps long sleeps, and re-arms on updates", async () => {
@@ -132,6 +174,35 @@ test("backup scheduler stays idle when disabled and backs off one hour on RESOUR
     await timers[0].callback();
     assert.equal(calls, 1);
     assert.equal(timers.at(-1).delay, 60 * 60 * 1000);
+  } finally {
+    scheduler.stopBackupScheduler(); global.setTimeout = oldTimeout; global.clearTimeout = oldClear;
+    if (oldEnabled === undefined) delete process.env.ENABLE_CRON; else process.env.ENABLE_CRON = oldEnabled;
+    delete require.cache[schedulerPath];
+  }
+});
+
+test("backup scheduler retries transient schedule-read failures after a bounded delay", async () => {
+  const schedulerPath = path.resolve(__dirname, "../../backupScheduler.js");
+  const oldTimeout = global.setTimeout; const oldClear = global.clearTimeout; const oldEnabled = process.env.ENABLE_CRON;
+  const timers = []; let reads = 0;
+  global.setTimeout = (callback, delay) => { const timer = { callback, delay }; timers.push(timer); return timer; };
+  global.clearTimeout = () => {};
+  process.env.ENABLE_CRON = "true";
+  const scheduler = require(schedulerPath);
+  scheduler.configureForTests({
+    dbProvider: () => ({ collection: () => ({ doc: () => ({ get: async () => {
+      reads++;
+      if (reads === 1) throw Object.assign(new Error("temporary outage"), { code: "UNAVAILABLE" });
+      return { exists: true, data: () => ({ schedule: "daily", nextBackup: "2030-01-01T00:00:00.000Z" }) };
+    } }) }) }),
+    logger: { warn() {}, error() {} },
+  });
+  try {
+    await scheduler.initializeBackupScheduler();
+    assert.equal(timers[0].delay, scheduler.RETRY_DELAY_MS);
+    await timers[0].callback();
+    assert.equal(reads, 2);
+    assert.ok(timers.at(-1).delay <= 24 * 60 * 60 * 1000);
   } finally {
     scheduler.stopBackupScheduler(); global.setTimeout = oldTimeout; global.clearTimeout = oldClear;
     if (oldEnabled === undefined) delete process.env.ENABLE_CRON; else process.env.ENABLE_CRON = oldEnabled;

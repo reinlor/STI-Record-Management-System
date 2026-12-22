@@ -29,7 +29,7 @@ const createSendEmail = (sendMail = (options) => transporter.sendMail(options)) 
         referralStatus: (data) => ({ subject: `Your referral has been ${data.status}`, text: `Hello ${data.name}, your referral has been ${data.status}.` }),
     };
     const allowedStatuses = new Set(["Approved", "Rejected", "Pending", "Resolved", "In Progress"]);
-    if (!templates[template] || typeof name !== "string" || !name.trim() || name.length > 100 || /[\r\n\u0000-\u001f]/.test(name) || typeof recordType !== "string" || !/^[A-Za-z][A-Za-z ]{0,39}$/.test(recordType) || !allowedStatuses.has(status)) return res.status(400).json({ error: "Invalid email template data" });
+    if (typeof template !== "string" || !Object.prototype.hasOwnProperty.call(templates, template) || typeof name !== "string" || !name.trim() || name.length > 100 || /[\r\n\u0000-\u001f]/.test(name) || typeof recordType !== "string" || !/^[A-Za-z][A-Za-z ]{0,39}$/.test(recordType) || !allowedStatuses.has(status)) return res.status(400).json({ error: "Invalid email template data" });
     const { subject, text } = templates[template]({ name, recordType, status });
 
     const mailOptions = {

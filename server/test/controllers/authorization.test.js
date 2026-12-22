@@ -41,6 +41,9 @@ test("assessment version controller rejects unknown fields and writes only valid
   const rejected = response();
   await controller.addVersion(request({ body: { version: "v1", isSuperAdmin: true } }), rejected);
   assert.equal(rejected.statusCode, 400);
+  const missing = response();
+  await controller.addVersion(request({ body: undefined }), missing);
+  assert.equal(missing.statusCode, 400);
   const accepted = response();
   await controller.addVersion(request({ body: { version: "v1", description: "release", changes: ["new form"], uid: "bad" } }), accepted);
   assert.equal(accepted.statusCode, 400);

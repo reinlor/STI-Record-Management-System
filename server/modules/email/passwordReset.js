@@ -6,7 +6,7 @@ function createPasswordResetHandler({ generateLink, deliver, logger = console })
   return async (req, res) => {
     try {
       const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
-      if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      if (email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         const link = await generateLink(email);
         await deliver(email, link);
       }

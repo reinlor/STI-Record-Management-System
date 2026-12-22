@@ -14,8 +14,7 @@ const {
 const TOKEN_PATH = path.join(__dirname, "./tokens.json");
 const TMP_DIR = path.join(__dirname, "../../../tmp");
 
-const DEFAULT_MAX_RESTORE_BYTES = 25 * 1024 * 1024; // 25 MiB
-const DEFAULT_MAX_RESTORE_DOCS = 25000;
+const { DEFAULT_MAX_BACKUP_BYTES: DEFAULT_MAX_RESTORE_BYTES, DEFAULT_MAX_BACKUP_DOCS: DEFAULT_MAX_RESTORE_DOCS, getMaxBackupBytes, getMaxBackupDocs } = require("../backupLimits");
 const BATCH_LIMIT = 400;
 
 // Explicitly excludes "backupSettings" and any unknown collection names.
@@ -26,6 +25,7 @@ const ALLOWED_RESTORE_COLLECTIONS = new Set([
   "assessmentVersionHistory",
   "auditLog",
   "backupLogs",
+  "backupSettings",
   "backups",
   "batchSchedules",
   "chartData",
@@ -42,18 +42,8 @@ const ALLOWED_RESTORE_COLLECTIONS = new Set([
   "users",
 ]);
 
-function getPositiveIntEnv(name, fallback) {
-  const parsed = Number(process.env[name]);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function getMaxRestoreBytes() {
-  return getPositiveIntEnv("RESTORE_MAX_BYTES", DEFAULT_MAX_RESTORE_BYTES);
-}
-
-function getMaxRestoreDocs() {
-  return getPositiveIntEnv("RESTORE_MAX_DOCS", DEFAULT_MAX_RESTORE_DOCS);
-}
+const getMaxRestoreBytes = getMaxBackupBytes;
+const getMaxRestoreDocs = getMaxBackupDocs;
 
 class RestoreValidationError extends Error {
   constructor(message, statusCode = 400, code = "RESTORE_VALIDATION_ERROR") {
@@ -104,6 +94,8 @@ function validateRestorePayload(backupData, maxDocs = getMaxRestoreDocs()) {
         "RESTORE_INVALID_COLLECTION"
       );
     }
+
+    if (collectionName === "backupSettings") continue;
 
     for (const doc of docs) {
       if (!isPlainObject(doc)) {
@@ -298,6 +290,18 @@ exports.restoreBackup = async (req, res) => {
 
     // Validate entire payload before performing any Firestore writes.
     const operations = validateRestorePayload(backupData, maxDocs);
+    const skippedLegacySettings = Array.isArray(backupData.backupSettings) ? backupData.backupSettings.length : 0;
+    if (skippedLegacySettings) console.warn("Skipped legacy backupSettings artifacts during restore", { count: skippedLegacySettings });
+
+    let skippedRoleOverwrites = 0;
+    for (const op of operations) {
+      if (op.collectionName !== "users") continue;
+      const live = await db.collection("users").doc(op.id).get();
+      if (live.exists && Object.prototype.hasOwnProperty.call(live.data() || {}, "role")) {
+        op.data = { ...op.data, role: live.data().role };
+        skippedRoleOverwrites += 1;
+      }
+    }
 
     // Commit sequentially in bounded chunks (<= BATCH_LIMIT writes per batch).
     for (let i = 0; i < operations.length; i += BATCH_LIMIT) {
@@ -324,6 +328,8 @@ exports.restoreBackup = async (req, res) => {
       backupId: latestDoc.id,
       fileName,
       restoredDocs: operations.length,
+      skippedRoleOverwrites,
+      note: "Newly created users without an enabled Auth account cannot sign in. Restore does not recreate deleted Auth identities.",
     });
   } catch (err) {
     return sendSanitizedError(req, res, err, "Restore failed", "Restore failed.");
@@ -367,3 +373,5 @@ exports.BATCH_LIMIT = BATCH_LIMIT;
 exports.DEFAULT_MAX_RESTORE_BYTES = DEFAULT_MAX_RESTORE_BYTES;
 exports.DEFAULT_MAX_RESTORE_DOCS = DEFAULT_MAX_RESTORE_DOCS;
 exports.validateRestorePayload = validateRestorePayload;
+exports.getMaxRestoreBytes = getMaxRestoreBytes;
+exports.getMaxRestoreDocs = getMaxRestoreDocs;

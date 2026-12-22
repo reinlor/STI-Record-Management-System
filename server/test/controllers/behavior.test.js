@@ -10,6 +10,7 @@ const { createGetSummary } = require("../../modules/summary-generation/SummaryCo
 const { createSendEmail } = require("../../modules/email/emailController");
 const { createPasswordResetHandler, genericResponse } = require("../../modules/email/passwordReset");
 const { createSubmitSurvey } = require("../../firestore/main/controller/surveyResponseController");
+const Module = require("node:module");
 
 function recorder() {
   return { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
@@ -84,7 +85,10 @@ test("valid upload is removed after successful response", async () => {
     const validJpeg = Buffer.from([0xff, 0xd8, 0x00, 0xff, 0xd9]);
     const response = await fetch(`${url}/one`, { method: "POST", body: formFile("real.jpg", "image/jpeg", validJpeg) });
     assert.equal(response.status, 200);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    const deadline = Date.now() + 2000;
+    while ((await fs.readdir(directory)).length > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     assert.deepEqual(await fs.readdir(directory), []);
   });
 });
@@ -190,6 +194,18 @@ test("summary sends only strict allowlisted aggregate fields and drops free-text
   const tooLarge = recorder();
   await handler({ body: { allData: { notes: "x".repeat(512 * 1024) }, slipData: [] } }, tooLarge);
   assert.equal(tooLarge.statusCode, 413);
+  for (const content of ["null", "[]", "17"]) {
+    const nonObject = createGetSummary(async () => ({ data: { choices: [{ message: { content } }] } }));
+    const safe = recorder();
+    await nonObject({ body: { allData: [], slipData: [] } }, safe);
+    assert.deepEqual(safe.body, { shortSummary: "No summary generated.", detailedSummary: "" });
+  }
+  const oversizedMap = recorder();
+  await handler({ body: { allData: { counts: Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`Type ${i}`, i])) }, slipData: [] } }, oversizedMap);
+  assert.equal(oversizedMap.statusCode, 413);
+  const oversizedArray = recorder();
+  await handler({ body: { allData: Array.from({ length: 10001 }, () => ({ type: "Tardy" })), slipData: [] } }, oversizedArray);
+  assert.equal(oversizedArray.statusCode, 413);
 });
 
 test("email accepts fixed templates only; reset delivery uses generated internal link", async () => {
@@ -203,6 +219,11 @@ test("email accepts fixed templates only; reset delivery uses generated internal
   assert.equal(ok.statusCode, 200);
   assert.equal(sent.subject, "Your Absent Slip request has been Approved");
   assert.equal(sent.text.includes("relay"), false);
+  for (const template of ["toString", "constructor", "__proto__", null]) {
+    const invalid = recorder();
+    await handler({ body: { to: "student@dasmarinas.sti.edu.ph", template, name: "Student", recordType: "Slip", status: "Approved" } }, invalid);
+    assert.equal(invalid.statusCode, 400);
+  }
 
   let delivered;
   const reset = createPasswordResetHandler({ generateLink: async () => "https://internal.example/reset", deliver: async (_email, link) => { delivered = link; }, logger: { error() {} } });
@@ -215,18 +236,25 @@ test("email accepts fixed templates only; reset delivery uses generated internal
   await failedDelivery({ body: { email: "student@example.edu" } }, failedRes);
   assert.equal(failedRes.statusCode, 200);
   assert.deepEqual(failedRes.body, genericResponse);
+  let generated = 0;
+  const longReset = createPasswordResetHandler({ generateLink: async () => { generated += 1; return "link"; }, deliver: async () => {}, logger: { error() {} } });
+  const longRes = recorder();
+  await longReset({ body: { email: `${"a".repeat(245)}@example.edu` } }, longRes);
+  assert.equal(longRes.statusCode, 200);
+  assert.equal(generated, 0);
 });
 
 test("survey rejects mismatched identity, unavailable survey, and duplicate submission", async () => {
   let exists = false;
   let surveyExists = true;
   let released = true;
+  let legacyDuplicate = false;
   let transactionQueue = Promise.resolve();
   const responseRef = { id: "deterministic-id" };
   const submit = createSubmitSurvey({
     getSurvey: () => ({ doc: () => ({ get: async () => ({ data: () => surveyExists ? ({ surveys: { wellbeing: { isReleased: released } } }) : undefined }) }) }),
-    getResponses: () => ({ doc: () => responseRef }),
-    firestore: () => ({ runTransaction: async (fn) => { const prior = transactionQueue; let release; transactionQueue = new Promise((resolve) => { release = resolve; }); await prior; try { return await fn({ get: async () => ({ exists }), create: () => { exists = true; } }); } finally { release(); } } }),
+    getResponses: () => ({ doc: () => responseRef, where() { return this; }, limit() { return { legacyQuery: true }; } }),
+    firestore: () => ({ runTransaction: async (fn) => { const prior = transactionQueue; let release; transactionQueue = new Promise((resolve) => { release = resolve; }); await prior; try { return await fn({ get: async (ref) => ref.legacyQuery ? ({ empty: !legacyDuplicate }) : ({ exists }), create: () => { exists = true; } }); } finally { release(); } } }),
   });
   const request = { user: { uid: "student-1", role: "Student" }, body: { surveyName: "wellbeing", responses: [{ question: "Q", selectedAnswer: "A" }] } };
   const mismatch = recorder();
@@ -245,6 +273,13 @@ test("survey rejects mismatched identity, unavailable survey, and duplicate subm
   const first = recorder();
   await submit(request, first);
   assert.equal(first.statusCode, 201);
+  exists = false;
+  legacyDuplicate = true;
+  const legacy = recorder();
+  await submit(request, legacy);
+  assert.equal(legacy.statusCode, 409);
+  legacyDuplicate = false;
+  exists = true;
   const duplicate = recorder();
   await submit(request, duplicate);
   assert.equal(duplicate.statusCode, 409);
@@ -253,4 +288,29 @@ test("survey rejects mismatched identity, unavailable survey, and duplicate subm
   const concurrent = [recorder(), recorder()];
   const results = await Promise.all(concurrent.map((res) => submit(request, res).then(() => res.statusCode)));
   assert.deepEqual(results.sort(), [201, 409]);
+});
+
+test("referral notification uses the validated referredBy fallback", async () => {
+  const filename = path.resolve(__dirname, "../../firestore/main/controller/referralController.js");
+  let notification;
+  const collection = { doc: () => ({ get: async () => ({ exists: false, data: () => ({}) }), set: async (value) => { notification = value.data[0]; } }) };
+  const original = Module._load;
+  Module._load = function (name, parent, main) {
+    if (name === "../models/referralModel") return { getReferralFormCollection: () => ({ doc: () => ({ set: async () => {} }) }) };
+    if (name === "../models/notificationModel") return { getNotificationCollection: () => collection };
+    if (name === "firebase-admin/firestore") return { FieldValue: {}, Timestamp: { fromDate: (date) => date } };
+    if (name === "firebase-admin") return { firestore: () => ({ collection: () => ({ add: async () => {} }), FieldValue: { serverTimestamp: () => new Date() } }) };
+    if (name === "../models/chartDataModel" || name === "../models/contentManagementModel") return {};
+    if (name === "../../../middleware/errorHandler") return { respondWithError: (_req, res) => res.status(500).json({ error: "failed" }) };
+    return original.call(this, name, parent, main);
+  };
+  try {
+    delete require.cache[filename];
+    const { addReferral } = require(filename);
+    const body = { schoolYear: "2026-2027", gradeLevel: "12", sid: "2026-0001", email: "student@example.edu", studentName: "Student", program: "STEM", gender: "X", status: "Pending", age: 18, counselingTypeCategory: "Guidance", violation: "Other", levelOfPriority: "Normal", actionTaken: "None", reasonForReferral: "Support" };
+    const res = recorder();
+    await addReferral({ user: { uid: "teacher-1", name: "Teacher" }, body }, res);
+    assert.equal(res.statusCode, 201);
+    assert.equal(notification.subject, "Teacher has submitted a referral");
+  } finally { Module._load = original; delete require.cache[filename]; }
 });

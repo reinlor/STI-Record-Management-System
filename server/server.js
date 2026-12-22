@@ -54,7 +54,11 @@ async function runScheduledCleanup() {
           }
           if (count) {
             try { await batch.commit(); summary.processed += count; }
-            catch (error) { summary.failed += count; console.error(`Cleanup batch failed (${collectionName}):`, error.message); }
+            catch (error) {
+              if (error?.code === 8 || error?.code === "8" || error?.code === "RESOURCE_EXHAUSTED") throw error;
+              summary.failed += count;
+              console.error(`Cleanup batch failed (${collectionName}):`, error.message);
+            }
           }
         }
       }

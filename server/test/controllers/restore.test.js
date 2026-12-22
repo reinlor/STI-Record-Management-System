@@ -34,6 +34,7 @@ async function withRestoreController(options, run) {
     activeCommits: 0,
     maxConcurrency: 0,
     writes: [],
+    liveUsers: options.liveUsers || {},
     backupLogs: [],
     failBatchCommit: Boolean(options.failBatchCommit),
     failQueryError: options.failQueryError || null,
@@ -61,7 +62,8 @@ async function withRestoreController(options, run) {
             collection: name,
             async get() {
               if (state.failQueryError) throw state.failQueryError;
-              return { id, exists: false, data: () => ({}) };
+              const liveData = name === "users" ? state.liveUsers[id] : undefined;
+              return { id, exists: Boolean(liveData), data: () => liveData || {} };
             },
           };
         },
@@ -198,9 +200,8 @@ test("restore rejects oversized files by header and streamed bytes with zero wri
   );
 });
 
-test("restore rejects backupSettings, unknown collections, malformed shapes, and excessive doc count with zero writes", async () => {
+test("restore skips legacy backupSettings while rejecting unknown collections, malformed shapes, and excessive doc count", async () => {
   const invalidPayloads = [
-    ["backupSettings", JSON.stringify({ backupSettings: [{ id: "lock", data: { ownerId: "x" } }] }), 400],
     ["unknown collection", JSON.stringify({ secretCollection: [{ id: "1", data: { a: 1 } }] }), 400],
     ["non-object root", JSON.stringify([{ id: "1", data: {} }]), 400],
     ["non-array collection", JSON.stringify({ students: { id: "1", data: {} } }), 400],
@@ -211,6 +212,13 @@ test("restore rejects backupSettings, unknown collections, malformed shapes, and
     ["invalid json", "{broken-json", 400],
     ["too many docs", JSON.stringify({ students: [{ id: "1", data: {} }, { id: "2", data: {} }, { id: "3", data: {} }] }), 413],
   ];
+
+  await withRestoreController({ drivePayload: JSON.stringify({ backupSettings: [{ id: "lock", data: { ownerId: "x" } }] }) }, async ({ controller, state }) => {
+    const res = response();
+    await controller.restoreBackup(request(), res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(state.writes.length, 0);
+  });
 
   for (const [label, payload, expectedStatus] of invalidPayloads) {
     await withRestoreController({ maxDocs: 2, drivePayload: payload }, async ({ controller, state, sandboxTmp }) => {
@@ -238,6 +246,25 @@ test("restore processes >500 docs sequentially in batches <= 400 and cleans temp
     assert.equal(state.writes.length, 950);
     assert.equal(state.backupLogs.length, 1);
     assert.deepEqual(realFs.readdirSync(sandboxTmp), []);
+  });
+});
+
+test("restore preserves roles on existing live users and reports skipped overwrites", async () => {
+  await withRestoreController({
+    liveUsers: { "existing-user": { role: "Super Admin", displayName: "Live" } },
+    drivePayload: JSON.stringify({ users: [
+      { id: "existing-user", data: { role: "Student", displayName: "Snapshot" } },
+      { id: "new-user", data: { role: "Teacher", displayName: "New" } },
+    ] }),
+  }, async ({ controller, state }) => {
+    const res = response();
+    await controller.restoreBackup(request(), res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.skippedRoleOverwrites, 1);
+    assert.match(res.body.note, /does not recreate deleted Auth identities/);
+    assert.equal(state.writes.find((write) => write.id === "existing-user").data.role, "Super Admin");
+    assert.equal(state.writes.find((write) => write.id === "existing-user").data.displayName, "Snapshot");
+    assert.equal(state.writes.find((write) => write.id === "new-user").data.role, "Teacher");
   });
 });
 

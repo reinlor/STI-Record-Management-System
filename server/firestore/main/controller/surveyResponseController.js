@@ -51,6 +51,13 @@ const createSubmitSurvey = ({ getSurvey = getAssessmentExamCollection, getRespon
     const created = await firestore().runTransaction(async (transaction) => {
       const existing = await transaction.get(responseRef);
       if (existing.exists) return false;
+      const responsesCollection = getResponses();
+      if (typeof responsesCollection.where === "function") {
+        const legacy = await transaction.get(
+          responsesCollection.where("surveyName", "==", surveyName).where("studentId", "==", studentId).limit(1)
+        );
+        if (!legacy.empty) return false;
+      }
       transaction.create(responseRef, payload);
       return true;
     });

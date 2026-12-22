@@ -77,6 +77,7 @@ function sanitizeDate(value) {
 
 function sanitizeCountMap(value) {
   if (!isPlainObject(value)) return undefined;
+  if (Object.keys(value).length > MAX_MAP_KEYS) throw new RangeError("Summary count map is too large");
   const clean = {};
   let kept = 0;
   for (const [rawKey, rawVal] of Object.entries(value)) {
@@ -140,6 +141,7 @@ function sanitizeSlipItem(item) {
 
 function sanitizeCollection(input, itemSanitizer) {
   if (Array.isArray(input)) {
+    if (input.length > MAX_ARRAY_ITEMS) throw new RangeError("Summary collection is too large");
     const items = [];
     const limit = Math.min(input.length, MAX_ARRAY_ITEMS);
     for (let i = 0; i < limit; i += 1) {
@@ -207,6 +209,7 @@ function createGetSummary(post = axios.post) {
       const rawText = response.data.choices?.[0]?.message?.content?.trim();
       let parsed;
       try { parsed = JSON.parse(rawText || "{}"); } catch { parsed = {}; }
+      if (!isPlainObject(parsed)) parsed = {};
       return res.json({
         shortSummary: typeof parsed.shortSummary === "string" ? parsed.shortSummary : "No summary generated.",
         detailedSummary: typeof parsed.detailedSummary === "string" ? parsed.detailedSummary : "",

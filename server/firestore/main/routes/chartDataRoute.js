@@ -65,7 +65,7 @@ const getDataCount = async (req, res) => {
     const ongoingCases = caseSnap.docs.filter((doc) => doc.data().status === "On-going");
     const todayOngoingCases = ongoingCases.filter((doc) => {
       const data = doc.data();
-      const createdAt = parseDateSafe(data.dateCreated || data.createdAt);
+      const createdAt = parseDateSafe(data.dateCreated || data.createdAt || data.timeCreated);
       return createdAt?.toISOString().split("T")[0] === todayStr;
     }).length;
 

@@ -5,19 +5,20 @@ const Module = require("node:module");
 const path = require("node:path");
 const { response, request } = require("../helpers/fakes");
 
-function loadUserController({ revokeError = null } = {}) {
+function loadUserController({ revokeError = null, writeError = null } = {}) {
   const filename = path.resolve(__dirname, "../../firestore/main/controller/userController.js");
   const docs = new Map();
   const authCalls = { created: [], updated: [], deleted: [], revoked: [] };
   const cacheInvalidations = [];
   const users = { doc(uid) { return {
     get: async () => ({ id: uid, exists: docs.has(uid), data: () => docs.get(uid) }),
-    set: async (value, options = {}) => docs.set(uid, options.merge ? { ...docs.get(uid), ...value } : value),
+    set: async (value, options = {}) => { if (writeError) throw writeError; docs.set(uid, options.merge ? { ...docs.get(uid), ...value } : value); },
     delete: async () => docs.delete(uid),
   }; } };
   const admin = { auth: () => ({
     createUser: async (data) => { authCalls.created.push(data); return { uid: data.uid }; },
     updateUser: async (uid, data) => authCalls.updated.push({ uid, data }),
+    getUser: async (uid) => ({ email: docs.get(uid)?.email, displayName: docs.get(uid)?.displayName, disabled: Boolean(docs.get(uid)?.isArchived) }),
     deleteUser: async (uid) => authCalls.deleted.push(uid),
     revokeRefreshTokens: async (uid) => {
       authCalls.revoked.push(uid);
@@ -37,6 +38,29 @@ function loadUserController({ revokeError = null } = {}) {
   try { delete require.cache[filename]; return { controller: require(filename), docs, authCalls, cacheInvalidations }; }
   finally { Module._load = original; }
 }
+
+test("email changes enforce the target role and roll Auth back when the Firestore write fails", async () => {
+  const allowed = loadUserController();
+  allowed.docs.set("teacher-target", { uid: "teacher-target", role: "Teacher", email: "old@example.edu" });
+  const ok = response();
+  await allowed.controller.updateUser({ user: { uid: "admin", role: "Admin" }, params: { uid: "teacher-target" }, body: { email: "new@example.edu" } }, ok);
+  assert.equal(ok.statusCode, 200);
+  assert.equal(allowed.authCalls.updated.length, 1);
+
+  const denied = loadUserController();
+  denied.docs.set("admin-target", { uid: "admin-target", role: "Admin", email: "old@example.edu" });
+  const forbidden = response();
+  await denied.controller.updateUser({ user: { uid: "admin", role: "Admin" }, params: { uid: "admin-target" }, body: { email: "new@example.edu" } }, forbidden);
+  assert.equal(forbidden.statusCode, 403);
+  assert.equal(denied.authCalls.updated.length, 0);
+
+  const failing = loadUserController({ writeError: new Error("Firestore write failed") });
+  failing.docs.set("teacher-target", { uid: "teacher-target", role: "Teacher", email: "old@example.edu" });
+  const failed = response();
+  await failing.controller.updateUser({ user: { uid: "admin", role: "Admin" }, params: { uid: "teacher-target" }, body: { email: "new@example.edu" } }, failed);
+  assert.equal(failed.statusCode, 500);
+  assert.deepEqual(failing.authCalls.updated.map((entry) => entry.data.email), ["new@example.edu", "old@example.edu"]);
+});
 
 function loadAuthMiddleware(userDocs, tokens) {
   const filename = path.resolve(__dirname, "../../authentication.js");
