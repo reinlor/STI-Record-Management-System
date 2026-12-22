@@ -61,8 +61,10 @@ const App = () => {
             } catch (error) {
                 if (active && generation === requestGenerationRef.current) console.error("Error fetching guidance dashboard:", error);
             } finally {
-                inFlightRef.current = false;
-                if (active && generation === requestGenerationRef.current) setIsLoading(false);
+                if (active && generation === requestGenerationRef.current) {
+                    inFlightRef.current = false;
+                    setIsLoading(false);
+                }
             }
         };
         void fetchDashboard(true);
@@ -71,6 +73,7 @@ const App = () => {
         document.addEventListener("visibilitychange", onVisibilityChange);
         return () => {
             active = false;
+            inFlightRef.current = false;
             if (interval) clearInterval(interval);
             document.removeEventListener("visibilitychange", onVisibilityChange);
             requestGenerationRef.current += 1;
