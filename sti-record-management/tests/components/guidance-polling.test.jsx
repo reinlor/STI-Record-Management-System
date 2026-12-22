@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import axios from "axios";
 import Dashboard from "../../src/pages/GuidancePersonnel/dashboard/Dashboard.jsx";
@@ -19,7 +19,7 @@ async function verifyPolling(Component, endpoint, options = {}) {
   const view = options.auth ? renderAuthed(<Component />, options.auth) : render(<Component />);
   await waitFor(() => expect(axios.get).toHaveBeenCalledWith(endpoint));
   view.unmount();
-  expect(clear).toHaveBeenCalled();
+  if (options.polling !== false) expect(clear).toHaveBeenCalled();
 }
 
 describe("authenticated API polling", () => {
@@ -35,8 +35,8 @@ describe("authenticated API polling", () => {
     expect(clear).toHaveBeenCalled();
   });
   it("polls student records through /student and cleans the interval", async () => verifyPolling(StudentList, "/student", { auth: { user: { uid: "g-1", role: "Guidance" }, role: "Guidance", isAuthenticated: true, loading: false } }));
-  it("polls backup logs and schedule and cleans the interval", async () => {
-    const clear = vi.spyOn(globalThis, "clearInterval");
+  it("loads backup logs and schedule on mount without background polling", async () => {
+    const set = vi.spyOn(globalThis, "setInterval");
     vi.mocked(axios.get).mockImplementation(async (url) => ({ data: url === "/backup/logs" ? { logs: [] } : { schedule: "none" } }));
     const view = renderAuthed(<BackupNRestore />);
     await waitFor(() => {
@@ -44,20 +44,29 @@ describe("authenticated API polling", () => {
       expect(axios.get).toHaveBeenCalledWith("/backup/schedule");
     });
     view.unmount();
-    expect(clear).toHaveBeenCalled();
+    expect(set.mock.calls.filter(([, delay]) => delay > 1000)).toHaveLength(0);
   });
-  it("polls audit logs every 30 seconds and cleans up", async () => {
+  it("loads audit logs once without background polling", async () => {
     const set = vi.spyOn(globalThis, "setInterval");
-    await verifyPolling(AuditList, "/user/audit-log");
-    expect(set).toHaveBeenCalledWith(expect.any(Function), 30000);
+    await verifyPolling(AuditList, "/user/audit-log", { polling: false });
+    expect(set.mock.calls.filter(([, delay]) => delay > 1000)).toHaveLength(0);
+  });
+  it("refreshes audit logs on demand", async () => {
+    vi.mocked(axios.get).mockResolvedValue({ data: [] });
+    render(<AuditList />);
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
   });
   it("loads teacher referrals through the authenticated employee API", async () => {
     const clear = vi.spyOn(globalThis, "clearInterval");
+    const set = vi.spyOn(globalThis, "setInterval");
     vi.mocked(axios.get).mockResolvedValueOnce({ data: [] });
     const view = renderAuthed(<TeacherHomepage />);
     await waitFor(() => expect(axios.get).toHaveBeenCalledWith("/referral/get/employee/t-1"));
     view.unmount();
     expect(clear).toHaveBeenCalled();
+    expect(set).toHaveBeenCalledWith(expect.any(Function), 60000);
   });
 });
 

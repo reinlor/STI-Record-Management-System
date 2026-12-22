@@ -20,6 +20,7 @@ function BackNRestore() {
   const [logs, setLogs] = useState([]);
   const [isExporting, setIsExporting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [isRestoring, setIsRestoring] = useState(false);
   const navigate = useNavigate()
 
@@ -78,17 +79,16 @@ function BackNRestore() {
       }
     };
     void fetchBackupStatus();
-    const interval = setInterval(fetchBackupStatus, 15000);
     return () => {
       active = false;
-      clearInterval(interval);
     };
-  }, []);
+  }, [refreshVersion]);
   const handleScheduleChange = async (e) => {
     const value = e.target.value;
     setSchedule(value);
     try {
       await axios.post("/backup/schedule", { schedule: value });
+      setRefreshVersion((version) => version + 1);
       toast.success(`Backup schedule set to ${value}`);
     } catch (error) {
       console.error("Error updating schedule:", error);
@@ -101,8 +101,7 @@ function BackNRestore() {
     try {
       await axios.post("/backup/export-now");
       toast.success("Backup completed successfully");
-      const scheduleRes = await axios.get("/backup/schedule");
-      if (scheduleRes.data?.nextBackup) setNextBackup(scheduleRes.data.nextBackup);
+      setRefreshVersion((version) => version + 1);
     } catch (error) {
       console.error("Error during backup:", error);
       toast.error("Backup failed");
@@ -159,6 +158,7 @@ function BackNRestore() {
             Backup & Restore
           </h1>
         </div>
+        <button type="button" onClick={() => setRefreshVersion((version) => version + 1)} className="self-end text-sm font-medium text-[#0172bd] hover:underline">Refresh status</button>
 
         {/* Schedule Section */}
         <div className="bg-blue-50 p-4 rounded-xl border border-blue-200 flex flex-col gap-4">

@@ -71,3 +71,32 @@ test("authentication fails closed with 503 if role lookup throws after token ver
   assert.equal(res.statusCode, 503);
   assert.equal(res.body.error, "Unable to verify user permissions");
 });
+
+test("role lookups cache for 60 seconds, expire, and still verify every token", async () => {
+  let reads = 0; let verifies = 0; const originalNow = Date.now; let now = 10_000;
+  Date.now = () => now;
+  const db = { collection: () => ({ doc: () => ({ get: async () => { reads++; return { exists: true, data: () => ({ role: "Teacher" }) }; } }) }) };
+  const authClient = fakeAuth({ valid: { uid: "cached-user" } });
+  const verify = authClient.verifyIdToken;
+  authClient.verifyIdToken = async (...args) => { verifies++; return verify(...args); };
+  const auth = loadAuth({ auth: () => authClient, firestore: () => db });
+  try {
+    for (let i = 0; i < 2; i++) await auth(request({ headers: { authorization: "Bearer valid" } }), response(), () => {});
+    assert.equal(reads, 1);
+    assert.equal(verifies, 2);
+    now += 60_001;
+    await auth(request({ headers: { authorization: "Bearer valid" } }), response(), () => {});
+    assert.equal(reads, 2);
+  } finally { Date.now = originalNow; }
+});
+
+test("missing roles and lookup failures are not cached", async () => {
+  let reads = 0;
+  const db = { collection: () => ({ doc: () => ({ get: async () => { reads++; if (reads === 1) return { exists: false }; throw new Error("offline"); } }) }) };
+  const auth = loadAuth({ auth: () => fakeAuth({ missing: { uid: "unknown" } }), firestore: () => db });
+  await auth(request({ headers: { authorization: "Bearer missing" } }), response(), () => {});
+  const oldWarn = console.warn; console.warn = () => {};
+  try { await auth(request({ headers: { authorization: "Bearer missing" } }), response(), () => {}); }
+  finally { console.warn = oldWarn; }
+  assert.equal(reads, 2);
+});

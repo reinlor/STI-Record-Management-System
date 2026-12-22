@@ -96,7 +96,7 @@ const GuidanceNotificationPage = () => {
       }
     };
     void fetchNotifications();
-    const interval = setInterval(fetchNotifications, 15000);
+    const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchNotifications(); }, 60000);
     return () => {
       active = false;
       clearInterval(interval);

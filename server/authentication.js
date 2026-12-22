@@ -1,8 +1,8 @@
 const { admin } = require('./firebase');
 
-const verificationCache = new Map();
 const roleCache = new Map();
 const CACHE_TTL_MS = 60 * 1000;
+const MAX_ROLE_CACHE_ENTRIES = 5000;
 
 function getCached(cache, key) {
     const entry = cache.get(key);
@@ -19,18 +19,9 @@ function setCached(cache, key, value, ttl = CACHE_TTL_MS) {
 }
 
 async function verifyToken(token, isSessionCookie) {
-    const cacheKey = `${isSessionCookie ? 'session' : 'id'}:${token}`;
-    const cached = getCached(verificationCache, cacheKey);
-    if (cached) return cached;
-
-    const decoded = isSessionCookie
+    return isSessionCookie
         ? await admin.auth().verifySessionCookie(token, true)
         : await admin.auth().verifyIdToken(token, true);
-
-    const tokenTtl = decoded.exp
-        ? Math.max(1000, decoded.exp * 1000 - Date.now())
-        : CACHE_TTL_MS;
-    return setCached(verificationCache, cacheKey, decoded, Math.min(CACHE_TTL_MS, tokenTtl));
 }
 
 async function resolveRole(decoded) {
@@ -42,7 +33,13 @@ async function resolveRole(decoded) {
 
     const snapshot = await admin.firestore().collection('users').doc(decoded.uid).get();
     const role = snapshot.exists ? snapshot.data().role : undefined;
-    if (role) setCached(roleCache, decoded.uid, role);
+    if (role) {
+        if (roleCache.size >= MAX_ROLE_CACHE_ENTRIES && !roleCache.has(decoded.uid)) {
+            const oldestKey = roleCache.keys().next().value;
+            if (oldestKey !== undefined) roleCache.delete(oldestKey);
+        }
+        setCached(roleCache, decoded.uid, role);
+    }
     return role;
 }
 
@@ -80,6 +77,8 @@ module.exports = async function authMiddleware(req, res, next) {
 };
 
 module.exports.clearAuthCache = () => {
-    verificationCache.clear();
     roleCache.clear();
+};
+module.exports.invalidateUserRoleCache = (uid) => {
+    if (uid) roleCache.delete(uid);
 };

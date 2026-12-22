@@ -24,6 +24,7 @@ function loadUserController() {
   Module._load = function (name, parent, main) {
     if (name === "../models/userModel.js") return { getUserCollection: () => users };
     if (name === "../../../firebase") return { admin };
+    if (name === "../../../authentication") return { invalidateUserRoleCache() {} };
     if (name === "firebase-admin") return { firestore };
     if (name === "../../../modules/email/emailController") return { sendPasswordResetEmail: async () => {} };
     return original.call(this, name, parent, main);

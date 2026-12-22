@@ -7,6 +7,7 @@ export default function List({ searchTerm, sortOrder }) {
     const [auditList, setAuditList] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [currentPage, setCurrentPage] = useState(1);
+    const [refreshVersion, setRefreshVersion] = useState(0);
     const rowsPerPage = 10;
 
     useEffect(() => {
@@ -26,12 +27,10 @@ export default function List({ searchTerm, sortOrder }) {
             }
         };
         void fetchAuditLog();
-        const interval = setInterval(fetchAuditLog, 30000);
         return () => {
             active = false;
-            clearInterval(interval);
         };
-    }, []);
+    }, [refreshVersion]);
 
     useEffect(() => {
         setCurrentPage(1);
@@ -109,6 +108,9 @@ export default function List({ searchTerm, sortOrder }) {
 
     return (
         <div className="overflow-hidden rounded-lg shadow-md">
+            <div className="flex justify-end bg-white p-3">
+                <button type="button" onClick={() => setRefreshVersion((value) => value + 1)} className="text-sm font-medium text-[#0172bd] hover:underline">Refresh</button>
+            </div>
             <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-gray-200">
                     <thead className="bg-[#0172bd] text-white">

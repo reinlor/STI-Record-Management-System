@@ -16,11 +16,25 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe("student notifications", () => {
   it("loads the self notification endpoint and clears polling on unmount", async () => {
     const clear = vi.spyOn(globalThis, "clearInterval");
+    const set = vi.spyOn(globalThis, "setInterval");
     vi.mocked(axios.get).mockResolvedValueOnce({ data: { notifications: [] } });
     const view = renderStudent(<NotificationIcon />);
     await waitFor(() => expect(axios.get).toHaveBeenCalledWith("/notifications/self"));
     view.unmount();
     expect(clear).toHaveBeenCalled();
+    expect(set).toHaveBeenCalledWith(expect.any(Function), 60000);
+  });
+  it("skips notification polling while the document is hidden", async () => {
+    const set = vi.spyOn(globalThis, "setInterval");
+    vi.mocked(axios.get).mockResolvedValue({ data: { notifications: [] } });
+    const view = renderStudent(<NotificationIcon />);
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+    const poll = set.mock.calls[0][0];
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    poll();
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    view.unmount();
   });
   it("renders an empty self notification page after an API failure", async () => {
     vi.mocked(axios.get).mockRejectedValueOnce(new Error("offline"));

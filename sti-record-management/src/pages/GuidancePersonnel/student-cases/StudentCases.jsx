@@ -156,7 +156,7 @@ function StudentCases() {
             }
         };
         void fetchCases();
-        const interval = setInterval(fetchCases, 15000);
+        const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchCases(); }, 60000);
         return () => {
             active = false;
             clearInterval(interval);

@@ -59,7 +59,7 @@ const App = () => {
             }
         };
         void fetchDashboard();
-        const interval = setInterval(fetchDashboard, 15000);
+        const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchDashboard(); }, 60000);
         return () => {
             active = false;
             clearInterval(interval);

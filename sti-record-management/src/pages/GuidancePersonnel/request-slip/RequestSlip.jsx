@@ -689,7 +689,7 @@ function RequestSlip() {
       }
     };
     void fetchSlips();
-    const interval = setInterval(fetchSlips, 15000);
+    const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchSlips(); }, 60000);
     return () => {
       active = false;
       clearInterval(interval);

@@ -68,23 +68,106 @@ test("cleanup paginates over 500 docs, caps commits at 400, counts failures, and
   const serverPath = path.resolve(__dirname, "../../server.js");
   const original = Module._load;
   Module._load = function (request, parent, isMain) {
-    if (request === "node-cron") return { schedule: (_expression, callback) => callbacks.push(callback) };
+    if (request === "node-cron") return { schedule: (_expression, callback) => { callbacks.push(callback); return { stop() {} }; } };
     if (request === "./firebase") return { admin: { firestore: { Timestamp: { fromDate: (date) => date } } } };
     if (request === "./index") return { listen: () => ({ close() {} }) };
     if (request === "./middleware/firestore") return { withFirestoreRetry: (fn) => fn(db) };
+    if (request === "./backupScheduler") return { initializeBackupScheduler: async () => {}, stopBackupScheduler() {} };
     return original.call(this, request, parent, isMain);
   };
-  try { delete require.cache[serverPath]; require(serverPath); } finally { Module._load = original; }
+  const priorCron = process.env.ENABLE_CRON; process.env.ENABLE_CRON = "true";
+  try { delete require.cache[serverPath]; require(serverPath); } finally { Module._load = original; if (priorCron === undefined) delete process.env.ENABLE_CRON; else process.env.ENABLE_CRON = priorCron; }
   const oldLog = console.log; const oldError = console.error; console.log = () => {}; console.error = () => {};
-  try { await callbacks[1](); } finally { console.log = oldLog; console.error = oldError; }
+  try { await callbacks[0](); } finally { console.log = oldLog; console.error = oldError; }
   assert.equal(state.pages, 4);
   assert.deepEqual(state.batchSizes, [400, 250]);
   assert.ok(state.batchSizes.every((size) => size <= 400));
   assert.equal(documents.filter((d) => d.status === "Inactive").length, 250);
 });
 
+test("backup scheduler reads schedule once at boot, caps long sleeps, and re-arms on updates", async () => {
+  const schedulerPath = path.resolve(__dirname, "../../backupScheduler.js");
+  const oldTimeout = global.setTimeout; const oldClear = global.clearTimeout; const oldEnabled = process.env.ENABLE_CRON;
+  const timers = []; let reads = 0; let backupCalls = 0;
+  global.setTimeout = (callback, delay) => { const timer = { callback, delay, cleared: false }; timers.push(timer); return timer; };
+  global.clearTimeout = (timer) => { if (timer) timer.cleared = true; };
+  process.env.ENABLE_CRON = "true";
+  const scheduler = require(schedulerPath);
+  scheduler.configureForTests({
+    dbProvider: () => ({ collection: () => ({ doc: () => ({ get: async () => { reads++; return { exists: true, data: () => ({ schedule: "weekly", nextBackup: "2030-01-01T00:00:00.000Z" }) }; } }) }) }),
+    runBackup: async () => { backupCalls++; return { success: true }; }, logger: { warn() {}, error() {} },
+  });
+  try {
+    await scheduler.initializeBackupScheduler();
+    assert.equal(reads, 1);
+    assert.ok(timers[0].delay <= 24 * 60 * 60 * 1000);
+    await scheduler.rescheduleBackup();
+    assert.equal(timers[0].cleared, true);
+    assert.equal(reads, 2);
+    await timers[1].callback();
+    assert.equal(backupCalls, 0); // Timer is a capped sleep chunk until target date.
+  } finally {
+    scheduler.stopBackupScheduler();
+    global.setTimeout = oldTimeout; global.clearTimeout = oldClear;
+    if (oldEnabled === undefined) delete process.env.ENABLE_CRON; else process.env.ENABLE_CRON = oldEnabled;
+    delete require.cache[schedulerPath];
+  }
+});
+
+test("backup scheduler stays idle when disabled and backs off one hour on RESOURCE_EXHAUSTED", async () => {
+  const schedulerPath = path.resolve(__dirname, "../../backupScheduler.js");
+  const oldTimeout = global.setTimeout; const oldClear = global.clearTimeout; const oldEnabled = process.env.ENABLE_CRON;
+  const timers = []; let reads = 0; let calls = 0;
+  global.setTimeout = (callback, delay) => { const timer = { callback, delay, cleared: false }; timers.push(timer); return timer; };
+  global.clearTimeout = (timer) => { if (timer) timer.cleared = true; };
+  const scheduler = require(schedulerPath);
+  scheduler.configureForTests({ dbProvider: () => ({ collection: () => ({ doc: () => ({ get: async () => { reads++; return { exists: true, data: () => ({ schedule: "daily", nextBackup: "2000-01-01T00:00:00.000Z" }) }; } }) }) }), runBackup: async () => { calls++; return { success: false, errorCode: 8, error: "quota" }; }, logger: { warn() {}, error() {} } });
+  try {
+    delete process.env.ENABLE_CRON;
+    await scheduler.initializeBackupScheduler();
+    assert.equal(reads, 0);
+    process.env.ENABLE_CRON = "true";
+    await scheduler.initializeBackupScheduler();
+    assert.equal(reads, 1);
+    await timers[0].callback();
+    assert.equal(calls, 1);
+    assert.equal(timers.at(-1).delay, 60 * 60 * 1000);
+  } finally {
+    scheduler.stopBackupScheduler(); global.setTimeout = oldTimeout; global.clearTimeout = oldClear;
+    if (oldEnabled === undefined) delete process.env.ENABLE_CRON; else process.env.ENABLE_CRON = oldEnabled;
+    delete require.cache[schedulerPath];
+  }
+});
+
+test("server registers no cron jobs and performs no schedule read when cron is unset or false", () => {
+  const serverPath = path.resolve(__dirname, "../../server.js");
+  const oldEnabled = process.env.ENABLE_CRON; let cronRegistrations = 0; let scheduleReads = 0; let schedulerStarts = 0;
+  const original = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "node-cron") return { schedule: () => { cronRegistrations++; } };
+    if (request === "./firebase") return { admin: { firestore: { Timestamp: { fromDate: (date) => date } } } };
+    if (request === "./index") return { listen: () => ({ close() {} }) };
+    if (request === "./middleware/firestore") return { withFirestoreRetry: async () => { scheduleReads++; } };
+    if (request === "./backupScheduler") return { initializeBackupScheduler: async () => { schedulerStarts++; }, stopBackupScheduler() {} };
+    return original.call(this, request, parent, isMain);
+  };
+  try {
+    for (const enabled of [undefined, "false"]) {
+      if (enabled === undefined) delete process.env.ENABLE_CRON; else process.env.ENABLE_CRON = enabled;
+      delete require.cache[serverPath]; require(serverPath);
+    }
+  } finally {
+    Module._load = original;
+    if (oldEnabled === undefined) delete process.env.ENABLE_CRON; else process.env.ENABLE_CRON = oldEnabled;
+    delete require.cache[serverPath];
+  }
+  assert.equal(cronRegistrations, 0);
+  assert.equal(scheduleReads, 0);
+  assert.equal(schedulerStarts, 0);
+});
+
 test("user create/read/update/delete uses canonical uid from either route param", async () => {
-  const docs = new Map(); const deleted = []; const authUsers = [];
+  const docs = new Map(); const deleted = []; const authUsers = []; const invalidated = [];
   const users = { doc(uid) { return { get: async () => ({ exists: docs.has(uid), id: uid, data: () => docs.get(uid) }), set: async (data, options) => docs.set(uid, options?.merge ? { ...docs.get(uid), ...data } : data), delete: async () => docs.delete(uid) }; } };
   const admin = { auth: () => ({ createUser: async (data) => { authUsers.push(data.uid); return { uid: data.uid }; }, updateUser: async (uid) => authUsers.push(uid), deleteUser: async (uid) => deleted.push(uid) }) };
   const firestore = Object.assign(() => ({ collection: () => ({ doc: () => ({ set: async () => {} }), add: async () => {} }) }), { FieldValue: { serverTimestamp: () => null } });
@@ -93,6 +176,7 @@ test("user create/read/update/delete uses canonical uid from either route param"
   Module._load = function (request, parent, isMain) {
     if (request === "../models/userModel.js") return { getUserCollection: () => users };
     if (request === "../../../firebase") return { admin };
+    if (request === "../../../authentication") return { invalidateUserRoleCache: (uid) => invalidated.push(uid) };
     if (request === "firebase-admin") return { firestore };
     if (request === "../../../modules/email/emailController") return { sendPasswordResetEmail: async () => {} };
     return original.call(this, request, parent, isMain);
@@ -106,4 +190,5 @@ test("user create/read/update/delete uses canonical uid from either route param"
   res = response(); await controller.updateUser({ ...req, params: { uid: "canonical-uid" }, body: { displayName: "Updated" } }, res); assert.equal(res.statusCode, 200);
   res = response(); await controller.deleteUser({ params: { id: "canonical-uid" } }, res); assert.equal(res.statusCode, 200);
   assert.deepEqual(deleted, ["canonical-uid"]); assert.deepEqual(authUsers, ["canonical-uid", "canonical-uid"]);
+  assert.deepEqual(invalidated, ["canonical-uid", "canonical-uid", "canonical-uid"]);
 });

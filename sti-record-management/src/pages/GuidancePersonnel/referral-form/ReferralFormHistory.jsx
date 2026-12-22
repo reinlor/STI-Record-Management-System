@@ -37,10 +37,8 @@ function ReferralFormHistory() {
       }
     };
     void fetchReferrals();
-    const interval = setInterval(fetchReferrals, 15000);
     return () => {
       active = false;
-      clearInterval(interval);
     };
   }, []);
 

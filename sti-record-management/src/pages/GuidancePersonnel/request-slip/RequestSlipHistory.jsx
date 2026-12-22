@@ -286,10 +286,8 @@ function RequestSlipHistory() {
       }
     };
     void fetchSlips();
-    const interval = setInterval(fetchSlips, 15000);
     return () => {
       active = false;
-      clearInterval(interval);
     };
   }, []);
 

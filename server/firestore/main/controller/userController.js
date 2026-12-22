@@ -4,6 +4,7 @@ const myAdmin = require("firebase-admin");
 const { sendPasswordResetEmail } = require("../../../modules/email/emailController");
 const { createPasswordResetHandler } = require("../../../modules/email/passwordReset");
 const { canAssignRole, pickEditableUserFields } = require("../../../middleware/securityPolicy");
+const { invalidateUserRoleCache } = require("../../../authentication");
 
 const addAuditLog = async (processedBy, uid, position, action) => {
   try {
@@ -73,6 +74,8 @@ const addUser = async (req, res) => {
       return res.status(400).json({ error: "Invalid role" });
     }
 
+    invalidateUserRoleCache(uid);
+
     const userRecord = await admin.auth().createUser({
       uid: uid,
       email: email,
@@ -125,6 +128,7 @@ const updateUser = async (req, res) => {
       return res.status(400).json({ error: "No update data provided" });
     }
     const studentRef = getUserCollection().doc(uid);
+    invalidateUserRoleCache(uid);
 
     const authUpdates = {};
     if (Object.prototype.hasOwnProperty.call(updates, "isArchived")) authUpdates.disabled = Boolean(updates.isArchived);
@@ -157,6 +161,7 @@ const updateUser = async (req, res) => {
 const deleteUser = async (req, res) => {
   try {
     const id = req.params.uid || req.params.id;
+    invalidateUserRoleCache(id);
     const userDocRef = getUserCollection().doc(id);
     const userDoc = await userDocRef.get();
 

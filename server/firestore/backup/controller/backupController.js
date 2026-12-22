@@ -165,7 +165,7 @@ exports.runBackup = async (scheduleInfo = null) => {
             status: "failed",
             error: error.message,
         });
-        return { success: false, error: error.message };
+        return { success: false, error: error.message, errorCode: error.code };
     } finally {
         if (tempPath && fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
         await db.runTransaction(async (tx) => {
@@ -231,6 +231,11 @@ exports.setBackupSchedule = async (req, res) => {
             { schedule, nextBackup: nextBackup ? nextBackup.toISOString() : null },
             { merge: true }
         );
+
+        if (process.env.ENABLE_CRON === "true") {
+            const { rescheduleBackup } = require("../../../backupScheduler");
+            void rescheduleBackup();
+        }
 
         res.status(200).json({ message: "Schedule updated", schedule, nextBackup });
     } catch (err) {

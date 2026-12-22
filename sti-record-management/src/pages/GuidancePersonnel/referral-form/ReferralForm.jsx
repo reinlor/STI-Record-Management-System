@@ -253,7 +253,7 @@ function ReferralFormProcessing() {
       }
     };
     void fetchReferrals();
-    const interval = setInterval(fetchReferrals, 15000);
+    const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchReferrals(); }, 60000);
     return () => {
       active = false;
       clearInterval(interval);

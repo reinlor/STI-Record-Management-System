@@ -294,7 +294,7 @@ const AuthProvider = ({ children }) => {
     };
 
     void pollNotifications();
-    const interval = setInterval(pollNotifications, 15000);
+    const interval = setInterval(() => { if (document.visibilityState !== "hidden") void pollNotifications(); }, 60000);
 
     return () => {
       active = false;
