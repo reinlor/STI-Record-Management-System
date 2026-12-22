@@ -305,8 +305,10 @@ function ReferralFormProcessing() {
       };
       const emailData = {
         to: emailTo,
-        subject: emailSubject,
-        text: emailBody,
+        template: "referralStatus",
+        name: selectedReferral.referredBy,
+        recordType: "Referral",
+        status: newStatus,
       };
 
       await axios.put(`/referral/update/${selectedReferral.id}`, updatedData);

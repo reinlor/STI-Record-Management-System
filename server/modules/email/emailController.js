@@ -20,11 +20,17 @@ const sendPasswordResetEmail = async (email, link) => transporter.sendMail({
 });
 
 // Controller function for sending email
-const sendEmail = async (req, res) => {
-    const { to, subject, text } = req.body;
-    if (!to || !subject || !text) {
-        return res.status(400).json({ error: "Missing required fields" })
-    }
+const createSendEmail = (sendMail = (options) => transporter.sendMail(options)) => async (req, res) => {
+    const { to, template, name, recordType, status } = req.body || {};
+    if (Object.keys(req.body || {}).some((key) => !["to", "template", "name", "recordType", "status"].includes(key))) return res.status(400).json({ error: "Invalid email template data" });
+    if (typeof to !== "string" || to.length > 254 || !/^[^\s@]+@dasmarinas\.sti\.edu\.ph$/i.test(to)) return res.status(400).json({ error: "Invalid recipient" });
+    const templates = {
+        requestStatus: (data) => ({ subject: `Your ${data.recordType} request has been ${data.status}`, text: `Hello ${data.name}, your ${data.recordType} request has been ${data.status}.` }),
+        referralStatus: (data) => ({ subject: `Your referral has been ${data.status}`, text: `Hello ${data.name}, your referral has been ${data.status}.` }),
+    };
+    const allowedStatuses = new Set(["Approved", "Rejected", "Pending", "Resolved", "In Progress"]);
+    if (!templates[template] || typeof name !== "string" || !name.trim() || name.length > 100 || /[\r\n\u0000-\u001f]/.test(name) || typeof recordType !== "string" || !/^[A-Za-z][A-Za-z ]{0,39}$/.test(recordType) || !allowedStatuses.has(status)) return res.status(400).json({ error: "Invalid email template data" });
+    const { subject, text } = templates[template]({ name, recordType, status });
 
     const mailOptions = {
         from: EMAIL_USER,
@@ -34,7 +40,7 @@ const sendEmail = async (req, res) => {
     };
 
     try {
-        await transporter.sendMail(mailOptions);
+        await sendMail(mailOptions);
         res.status(200).json({
             message: "Email sent successfully"
         });
@@ -42,10 +48,10 @@ const sendEmail = async (req, res) => {
     catch (error) {
         res.status(500).json({
             error: "Failed to send email",
-            details: error.message
         });
     }
 };
+const sendEmail = createSendEmail();
 
 // Controller function for sending password reset email
-module.exports = { sendEmail, sendPasswordResetEmail }
+module.exports = { sendEmail, sendPasswordResetEmail, createSendEmail }

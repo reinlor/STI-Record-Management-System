@@ -1,9 +1,10 @@
 const express = require('express');
 const router = express.Router();
-const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const controller = require('../controllers/HTRController');
+const multer = require('multer');
+const { makeSecureUpload } = require('../../../middleware/secureUpload');
 
 // store uploads in server/uploads
 const uploadDir = path.resolve(__dirname, '../../../uploads');
@@ -17,9 +18,9 @@ const storage = multer.diskStorage({
     cb(null, `${unique}${ext}`);
   }
 });
-const upload = multer({ storage });
+const upload = makeSecureUpload({ storage, maxFileBytes: 10 * 1024 * 1024, maxFiles: 6, maxTotalBytes: 30 * 1024 * 1024, allowedExtensions: ['.jpg', '.jpeg', '.png', '.tif', '.tiff'] });
 
 // accept many files named 'files' (frontend will append multiple 'files' entries)
-router.post('/ocr', upload.array('files'), controller.ocrUpload);
+router.post('/ocr', upload('files'), controller.ocrUpload);
 
 module.exports = router;

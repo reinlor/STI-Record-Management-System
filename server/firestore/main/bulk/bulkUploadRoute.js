@@ -1,9 +1,10 @@
 const express = require('express');
 const multer = require('multer');
+const { makeSecureUpload } = require('../../../middleware/secureUpload');
 const { bulkUpload } = require('./bulkUploadController');
 const router = express.Router();
-const upload = multer();
+const upload = makeSecureUpload({ storage: multer.memoryStorage(), maxFileBytes: 15 * 1024 * 1024, maxFiles: 1, allowedExtensions: ['.xlsx'] });
 
-router.post('/students', upload.single('file'), bulkUpload);
+router.post('/students', upload('file', 'single'), bulkUpload);
 
 module.exports = router;

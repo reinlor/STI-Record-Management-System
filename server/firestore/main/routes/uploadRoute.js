@@ -2,6 +2,7 @@
 const express = require("express");
 const multer = require("multer");
 const path = require("path");
+const { makeSecureUpload } = require("../../../middleware/secureUpload");
 
 // Import controller functions for handling image logic
 const {
@@ -27,16 +28,14 @@ router.get("/getImages", getAllImages);
 // ==========================
 
 // Use multer to temporarily store uploaded files in the /uploads folder
-const upload = multer({
-  dest: path.join(__dirname, "../uploads"), // Temporary local storage before uploading to Cloudinary
-});
+const upload = makeSecureUpload({ storage: multer.diskStorage({ destination: path.join(__dirname, "../uploads"), filename: (_req, file, cb) => cb(null, `${Date.now()}-${Math.random().toString(16).slice(2)}${path.extname(file.originalname).toLowerCase()}`) }), maxFileBytes: 8 * 1024 * 1024, maxFiles: 3, maxTotalBytes: 24 * 1024 * 1024, allowedExtensions: ['.jpg', '.jpeg', '.png'] });
 
 // ✅ POST image file to Cloudinary
 // First uploads the file to the server using multer, then passes it to the Cloudinary uploader in the controller
-router.post("/upload", upload.single("image"), uploadImage);
+router.post("/upload", upload("image", "single"), uploadImage);
 
 // ✅ POST multiple images to Cloudinary (1-3 images)
-router.post("/add-multiple", upload.array("images", 3), uploadImages);
+router.post("/add-multiple", upload("images"), uploadImages);
 
 // ✅ DELETE an image document from Firestore by document ID
 // Called by passing the Firestore document ID as a URL parameter (e.g., /upload2/123456)

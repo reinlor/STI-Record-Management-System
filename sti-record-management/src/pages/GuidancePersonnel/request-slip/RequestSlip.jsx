@@ -615,8 +615,10 @@ function RequestSlip() {
 
       const emailData = {
         to: slip.email,
-        subject: `Your ${slipType} Request has been ${status}`,
-        text: `Hello ${slip.name},\n\nYour ${slipType} submitted on ${slip.timeCreatedFormatted} has been ${status}.\n\n ${body} \n\n- Admin`
+        template: "requestStatus",
+        name: slip.name,
+        recordType: slipType,
+        status,
       };
 
       await axios.post("/email/send", emailData);

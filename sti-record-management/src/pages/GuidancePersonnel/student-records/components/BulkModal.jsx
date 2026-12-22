@@ -174,7 +174,7 @@ const BulkModal = ({ visible, onClose }) => {
                     <input
                         ref={fileInputRef}
                         type="file"
-                        accept=".xlsx,.xls"
+                        accept=".xlsx"
                         className="hidden"
                         id="bulkExcelInput"
                         onChange={handleFileChange}

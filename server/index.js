@@ -150,7 +150,7 @@ app.post("/reset-password", resetIpLimiter, resetEmailLimiter, userController.re
 app.use("/student", apiLimiter, authMiddleware, studentRoute);
 app.use("/cases", apiLimiter, authMiddleware, studentCaseRoute);
 app.use("/slip", apiLimiter, authMiddleware, slipRoute);
-app.use("/email", apiLimiter, emailRoute);
+app.use("/email", authMiddleware, requireGuidanceRole, rateLimit({ windowMs: 60 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false }), emailRoute);
 app.use("/photo-to-text", apiLimiter, authMiddleware,
   deferredRoute(() => require("./modules/photo-to-text/routes/HTRRoute")));
 app.use("/referral", apiLimiter, authMiddleware, referralRouter);
@@ -179,7 +179,7 @@ safeUseRoute("/batch-update", authMiddleware, requireGuidanceRole, apiLimiter,
   deferredRoute(() => require("./firestore/main/batch/batchUpdateRoute")));
 
 // Reports, summaries, backups
-safeUseRoute("/generate", authMiddleware, apiLimiter,
+safeUseRoute("/generate", authMiddleware, requireGuidanceRole, apiLimiter,
   deferredRoute(() => require("./modules/summary-generation/SummaryRoute")));
 safeUseRoute("/backup", authMiddleware, requireBackupRole, apiLimiter,
   deferredRoute(() => require("./firestore/backup/routes/backupRoute")));
