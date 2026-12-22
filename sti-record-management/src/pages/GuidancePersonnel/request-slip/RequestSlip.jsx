@@ -5,8 +5,6 @@ import closeW from "../../../assets/close.png";
 import checkW from "../../../assets/check.png";
 import { AuthContext } from '../../../AuthProvider.jsx';
 import LoadingDots from "../../../component/Loading.jsx";
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
 
 import {
   Search,
@@ -641,11 +639,11 @@ function RequestSlip() {
 
   useEffect(() => {
     setLoading(true);
-
-    const mapSnapshot = (snapshot, collectionName) => {
-      return snapshot.docs.map((doc) => {
-        const data = doc.data();
+    let active = true;
+    const mapSlips = (items) => items.map((item) => {
+        const data = item;
         const ms = parseToMillis(data.timeCreated);
+        const collectionName = data.typeOfSlip === "Incident Report" ? "incidentReport" : "absentSlips";
 
         let attachmentCount =
           typeof data.attachmentCount === "number" ? data.attachmentCount : null;
@@ -667,8 +665,8 @@ function RequestSlip() {
         }
 
         return {
-          id: doc.id,
-          _id: doc.id,
+          id: data._id || data.id,
+          _id: data._id || data.id,
           ...data,
           collection: collectionName,
           attachmentCount,
@@ -676,48 +674,25 @@ function RequestSlip() {
           timeCreatedFormatted: ms ? formatDate(ms) : "",
         };
       });
+    const fetchSlips = async () => {
+      try {
+        const response = await axios.get("/slip/allSlips");
+        if (!active) return;
+        const items = Array.isArray(response.data) ? response.data : [];
+        setAllSlipData(mapSlips(items).sort((a, b) => (b.timeCreatedMs || 0) - (a.timeCreatedMs || 0)));
+      } catch (error) {
+        if (!active) return;
+        if (error.response?.status === 404) setAllSlipData([]);
+        else console.error("Error fetching slips:", error);
+      } finally {
+        if (active) setLoading(false);
+      }
     };
-
-
-    const unsubscribeAbsent = onSnapshot(
-      collection(db, "absentSlips"),
-      (snapshot) => {
-        const absentData = mapSnapshot(snapshot, "absentSlips");
-        setAllSlipData((prev = []) => {
-          const incidentPrev = prev.filter((i) => i.collection === "incidentReport");
-          return [...absentData, ...incidentPrev].sort(
-            (a, b) => (b.timeCreatedMs || 0) - (a.timeCreatedMs || 0)
-          );
-        });
-        setLoading(false);
-      },
-      (error) => {
-        console.error("Error fetching absent slips:", error);
-        setLoading(false);
-      }
-    );
-
-    const unsubscribeIncident = onSnapshot(
-      collection(db, "incidentReport"),
-      (snapshot) => {
-        const incidentData = mapSnapshot(snapshot, "incidentReport");
-        setAllSlipData((prev = []) => {
-          const absentPrev = prev.filter((i) => i.collection === "absentSlips");
-          return [...incidentData, ...absentPrev].sort(
-            (a, b) => (b.timeCreatedMs || 0) - (a.timeCreatedMs || 0)
-          );
-        });
-        setLoading(false);
-      },
-      (error) => {
-        console.error("Error fetching incident reports:", error);
-        setLoading(false);
-      }
-    );
-
+    void fetchSlips();
+    const interval = setInterval(fetchSlips, 15000);
     return () => {
-      unsubscribeAbsent();
-      unsubscribeIncident();
+      active = false;
+      clearInterval(interval);
     };
   }, []);
 

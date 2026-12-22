@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom';
+import axios from "axios";
 import LoadingDots from '../../../component/Loading';
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
 
 import {
   Search,
@@ -256,54 +255,41 @@ function RequestSlipHistory() {
 
   useEffect(() => {
     setLoading(true);
-
-    const unsubscribeAbsent = onSnapshot(
-      collection(db, "absentSlips"),
-      (snapshot) => {
-        const newAbsent = snapshot.docs.map((doc) => {
-          const data = doc.data();
-          const ms = parseToMillis(data.processedDate);
+    let active = true;
+    const fetchSlips = async () => {
+      try {
+        const response = await axios.get("/slip/allSlips");
+        if (!active) return;
+        const items = Array.isArray(response.data) ? response.data : [];
+        const mapped = items.map((item) => {
+          const ms = parseToMillis(item.processedDate);
           return {
-            id: doc.id,
-            collection: "absentSlips",
-            ...data,
+            id: item._id || item.id,
+            collection: item.typeOfSlip === "Incident Report" ? "incidentReport" : "absentSlips",
+            ...item,
             processedDateMs: ms,
             processedDateFormatted: ms ? formatDate(ms) : '',
           };
         });
-        setAbsentData(newAbsent);
-      },
-      (error) => {
-        console.error("Error fetching absent slips:", error);
+        setAbsentData(mapped.filter((item) => item.collection === "absentSlips"));
+        setIncidentData(mapped.filter((item) => item.collection === "incidentReport"));
+      } catch (error) {
+        if (!active) return;
+        if (error.response?.status === 404) {
+          setAbsentData([]);
+          setIncidentData([]);
+        } else {
+          console.error("Error fetching request history:", error);
+        }
+      } finally {
+        if (active) setLoading(false);
       }
-    );
-
-
-    const unsubscribeIncident = onSnapshot(
-      collection(db, "incidentReport"),
-      (snapshot) => {
-        const newIncident = snapshot.docs.map((doc) => {
-          const data = doc.data();
-          const ms = parseToMillis(data.processedDate);
-          return {
-            id: doc.id,
-            collection: "incidentReport",
-            ...data,
-            processedDateMs: ms,
-            processedDateFormatted: ms ? formatDate(ms) : '',
-          };
-        });
-        setIncidentData(newIncident);
-      },
-      (error) => {
-        console.error("Error fetching incident reports:", error);
-      }
-    );
-
-
+    };
+    void fetchSlips();
+    const interval = setInterval(fetchSlips, 15000);
     return () => {
-      unsubscribeAbsent();
-      unsubscribeIncident();
+      active = false;
+      clearInterval(interval);
     };
   }, []);
 

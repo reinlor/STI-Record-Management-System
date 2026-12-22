@@ -23,8 +23,6 @@ import {
     uiDetailsToServerPayload,
 } from "./components/CaseUtils.jsx";
 import LoadingDots from "../../../component/Loading.jsx";
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
 import { useLocation } from "react-router-dom";
 
 const PRIORITY_LEVELS = [
@@ -114,15 +112,13 @@ function StudentCases() {
 
     // Fetch data
     useEffect(() => {
-        const unsub = onSnapshot(
-            collection(db, "studentCases"),
-            (snapshot) => {
-                setLoading(true);
-                const violations = snapshot.docs.map(doc => ({
-                    id: doc.id,
-                    ...doc.data(),
-                }));
-
+        let active = true;
+        const fetchCases = async () => {
+            setLoading(true);
+            try {
+                const response = await axios.get("/cases");
+                if (!active) return;
+                const violations = Array.isArray(response.data) ? response.data : [];
                 const list = violations.map(v => ({
                     id: v.id,
                     studentName: v.name ?? "Unknown",
@@ -149,16 +145,22 @@ function StudentCases() {
 
                 setCases(list);
                 setCaseDetailsMap(details);
-                setLoading(false);
-            },
-            (error) => {
-                console.error("Error listening for cases:", error);
-                toast.error("Failed to fetch realtime cases");
-                setLoading(false);
+            } catch (error) {
+                if (!active) return;
+                console.error("Error fetching cases:", error);
+                toast.error("Failed to fetch cases");
+                setCases([]);
+                setCaseDetailsMap({});
+            } finally {
+                if (active) setLoading(false);
             }
-        );
-
-        return () => unsub();
+        };
+        void fetchCases();
+        const interval = setInterval(fetchCases, 15000);
+        return () => {
+            active = false;
+            clearInterval(interval);
+        };
     }, []);
 
     // Priority Helper

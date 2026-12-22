@@ -1,10 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const {
-    getStudentNotificationwithID,
-    updateNotificationReadStatus } = require('../controller/notificationController.js');
+const { getGuidanceNotifications } = require('../controller/notificationController.js');
 
-router.get('/get/:id', getStudentNotificationwithID);
-router.put('/update/:employeeId/', updateNotificationReadStatus);
+router.get('/guidance', getGuidanceNotifications);
 
 module.exports = router;

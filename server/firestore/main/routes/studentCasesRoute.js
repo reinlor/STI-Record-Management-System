@@ -1,7 +1,6 @@
 const express = require("express");
 const multer = require("multer");
 const path = require("path");
-const multer = require("multer");
 const { makeSecureUpload } = require("../../../middleware/secureUpload");
 const { addViolation, deleteViolation, getAllViolations, getViolations, updateViolation } = require("../controller/studentCasesController");
 const router = express.Router();

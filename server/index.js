@@ -29,6 +29,7 @@ const chartDataRoute = require("./firestore/main/routes/chartDataRoute");
 const contentManagementRoute = require("./firestore/main/routes/contentManagementRoute");
 const incidentReportRoute = require("./firestore/main/routes/incidentReportRoute");
 const notificationRoute = require("./firestore/main/routes/notificationRoute");
+const notificationSelfRoute = require("./firestore/main/routes/notificationSelfRoute");
 const surveyResponsesRoute = require("./firestore/main/routes/surveyResponseRoute");
 const configRoutes = require("./firestore/main/routes/firebaseClientConfigRoute");
 const geminiApi = require('./modules/gemini-api-controller/apiController');
@@ -166,6 +167,7 @@ safeUseRoute("/summary", authMiddleware, apiLimiter, surveyResponsesRoute);
 // Data & content
 safeUseRoute("/content", authMiddleware, requireGuidanceRole, apiLimiter, contentManagementRoute);
 safeUseRoute("/chartData", authMiddleware, requireGuidanceRole, apiLimiter, chartDataRoute);
+safeUseRoute("/notifications/self", authMiddleware, apiLimiter, notificationSelfRoute);
 safeUseRoute("/notifications", authMiddleware, requireGuidanceRole, apiLimiter, notificationRoute);
 safeUseRoute("/incidentReport", authMiddleware, requireGuidanceRole, apiLimiter, incidentReportRoute);
 

@@ -1,11 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import {
-    collection,
-    onSnapshot,
-    query,
-    where
-} from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
+import { useEffect, useState } from "react";
+import axios from "axios";
 
 import StatCard from "./blocks/StatCard";
 import ViolationFrequency from "./blocks/ViolationFrequency";
@@ -39,168 +33,58 @@ const App = () => {
     // 🔹 Listen to chartData collection (studentCase + slip-n-pass)
     useEffect(() => {
         setIsLoading(true);
-
-        const unsub = onSnapshot(collection(db, "chartData"), (snapshot) => {
-            snapshot.docs.forEach((doc) => {
-                const id = doc.id;
-                const docData = doc.data();
-
-                if (id === "studentCase" && Array.isArray(docData.data)) {
-                    const fetched = docData.data;
-                    setAllData(fetched);
-
-                    // collect unique school years dynamically
-                    const years = [...new Set(fetched.map((d) => d.schoolYear).filter(Boolean))];
-                    setAvailableYears(years);
-                    if (!schoolYear && years.length > 0) setSchoolYear(years[0]);
-                }
-
-                if (id === "slip-n-pass" && Array.isArray(docData.data)) {
-                    setSlipData(docData.data);
-                }
-            });
-
-            setIsLoading(false);
-        });
-
-        return () => unsub();
+        let active = true;
+        const fetchDashboard = async () => {
+            try {
+                const [chartsResponse, countersResponse] = await Promise.all([
+                    axios.get("/chartData/retrieve"),
+                    axios.get("/chartData/counters"),
+                ]);
+                if (!active) return;
+                const charts = Array.isArray(chartsResponse.data) ? chartsResponse.data : [];
+                const caseData = charts.find((item) => item.id === "studentCase")?.data;
+                const requestData = charts.find((item) => item.id === "slip-n-pass")?.data;
+                const cases = Array.isArray(caseData) ? caseData : [];
+                const requests = Array.isArray(requestData) ? requestData : [];
+                setAllData(cases);
+                setSlipData(requests);
+                const years = [...new Set(cases.map((item) => item.schoolYear).filter(Boolean))];
+                setAvailableYears(years);
+                setSchoolYear((current) => current || years[0] || "");
+                setCounters((current) => ({ ...current, ...(countersResponse.data || {}) }));
+            } catch (error) {
+                if (active) console.error("Error fetching guidance dashboard:", error);
+            } finally {
+                if (active) setIsLoading(false);
+            }
+        };
+        void fetchDashboard();
+        const interval = setInterval(fetchDashboard, 15000);
+        return () => {
+            active = false;
+            clearInterval(interval);
+        };
     }, []);
 
-    // 🔹 Compute leaderboard dynamically based on school year
-    useEffect(() => {
-        if (allData.length > 0 && schoolYear) {
-            const filtered = allData.filter((entry) => entry.schoolYear === schoolYear);
-            const violationCounts = {};
 
-            filtered.forEach(({ sid, name, section }) => {
-                if (!violationCounts[sid]) {
-                    violationCounts[sid] = { sid, name, section, violations: 0 };
-                }
+    useEffect(() => {
+        if (!allData.length || !schoolYear) {
+            setLeaderboardData([]);
+            return;
+        }
+        const violationCounts = {};
+        allData
+            .filter((entry) => entry.schoolYear === schoolYear)
+            .forEach(({ sid, name, section }) => {
+                if (!violationCounts[sid]) violationCounts[sid] = { sid, name, section, violations: 0 };
                 violationCounts[sid].violations += 1;
             });
-
-            const computedLeaderboardData = Object.values(violationCounts)
+        setLeaderboardData(
+            Object.values(violationCounts)
                 .sort((a, b) => b.violations - a.violations)
-                .slice(0, 10);
-
-            setLeaderboardData(computedLeaderboardData);
-        } else {
-            setLeaderboardData([]);
-        }
+                .slice(0, 10)
+        );
     }, [allData, schoolYear]);
-
-    // 🔹 Listen to counters in realtime
-    useEffect(() => {
-        // Helper for checking today's date
-        const isToday = (timestamp) => {
-            if (!timestamp) return false;
-            const date =
-                timestamp?.toDate?.() ||
-                (timestamp._seconds ? new Date(timestamp._seconds * 1000) : null);
-            if (!date) return false;
-            const today = new Date();
-            return (
-                date.getFullYear() === today.getFullYear() &&
-                date.getMonth() === today.getMonth() &&
-                date.getDate() === today.getDate()
-            );
-        };
-
-        // --- Students ---
-        const unsubStudents = onSnapshot(collection(db, "students"), (snap) => {
-            setCounters((prev) => ({ ...prev, students: snap.size }));
-        });
-
-        // --- All Cases ---
-        const unsubCases = onSnapshot(collection(db, "studentCases"), (snap) => {
-            setCounters((prev) => ({ ...prev, cases: snap.size }));
-        });
-
-        // --- On-going Cases ---
-        const ongoingQuery = query(collection(db, "studentCases"), where("status", "==", "On-going"));
-        const unsubOngoing = onSnapshot(ongoingQuery, (ongoingSnap) => {
-            const onGoingCases = ongoingSnap.size;
-            const todayOnGoing = ongoingSnap.docs.filter((d) => isToday(d.data().dateCreated || d.data().createdAt)).length;
-
-            setCounters((prev) => ({
-                ...prev,
-                onGoingCases,
-                today: {
-                    ...prev.today,
-                    onGoingCases: todayOnGoing,
-                },
-            }));
-        });
-
-        // --- Pending Absent Slips ---
-        const absentQuery = query(collection(db, "absentSlips"), where("status", "==", "Pending"));
-        const unsubAbsent = onSnapshot(absentQuery, (absentSnap) => {
-            const pendingAbsent = absentSnap.size;
-            const todayAbsent = absentSnap.docs.filter((d) => isToday(d.data().timeCreated)).length;
-
-            setCounters((prev) => ({
-                ...prev,
-                pendingAbsent,
-                todayAbsent,
-                today: {
-                    ...prev.today,
-                    pendingSlips: (prev.todayIncident ?? 0) + todayAbsent,
-                },
-                pendingSlips: pendingAbsent + (prev.pendingIncident ?? 0),
-            }));
-        });
-
-        // --- Pending Incident Reports ---
-        const incidentQuery = query(collection(db, "incidentReport"), where("status", "==", "Pending"));
-        const unsubIncident = onSnapshot(incidentQuery, (incidentSnap) => {
-            const pendingIncident = incidentSnap.size;
-            const todayIncident = incidentSnap.docs.filter((d) => isToday(d.data().timeCreated)).length;
-
-            setCounters((prev) => ({
-                ...prev,
-                pendingIncident,
-                todayIncident,
-                today: {
-                    ...prev.today,
-                    pendingSlips: (prev.todayAbsent ?? 0) + todayIncident,
-                },
-                pendingSlips: (prev.pendingAbsent ?? 0) + pendingIncident,
-            }));
-        });
-
-        // --- Pending Referral Forms ---
-        const formQuery = query(collection(db, "referralForm"), where("status", "==", "Pending"));
-        const unsubForms = onSnapshot(formQuery, (formSnap) => {
-            const pendingForms = formSnap.size;
-            const todayForms = formSnap.docs.filter((d) => isToday(d.data().preparedDate)).length;
-            setCounters((prev) => ({
-                ...prev,
-                pendingForms,
-                today: { ...prev.today, pendingForms: todayForms },
-            }));
-        });
-
-        // Cleanup
-        return () => {
-            unsubStudents();
-            unsubCases();
-            unsubOngoing();
-            unsubAbsent();
-            unsubIncident();
-            unsubForms();
-        };
-    }, []);
-
-    // 🔹 Derived memoized stats (local)
-    const { uniqueStudentsCount, casesCount, pendingSlipsCount, pendingFormsCount } = useMemo(() => {
-        const uniqueStudents = new Set(allData.map((e) => e.sid).filter(Boolean));
-        return {
-            uniqueStudentsCount: uniqueStudents.size,
-            casesCount: allData.length,
-            pendingSlipsCount: slipData.length,
-            pendingFormsCount: counters.pendingForms,
-        };
-    }, [allData, slipData, counters.pendingForms]);
 
     // 🔹 Determine urgency levels based on NEW thresholds
     const getUrgencyLevel = (count) => {

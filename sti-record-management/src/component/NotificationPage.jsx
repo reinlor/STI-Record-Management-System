@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { AuthContext } from '../AuthProvider.jsx';
 import { Bell, Check, X, ClipboardList, Clock, ChevronLeft, ChevronRight } from "lucide-react";
-import { doc, onSnapshot, updateDoc } from "firebase/firestore";
-import { db } from "../firebaseClient";
+import axios from "axios";
 import LoadingDots from './Loading';
 
 // function for smart pagination
@@ -39,24 +38,30 @@ const NotificationsPage = ({ uid }) => {
   const { authData } = useContext(AuthContext);
   const [notifications, setNotifications] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
-  const role = authData?.user?.role.toLowerCase() || 'student'
+  const role = (authData?.user?.role || 'student').toLowerCase();
 
   useEffect(() => {
     setIsLoading(true);
     if (!uid) return;
-    const docRef = doc(db, "notification", role);
-
-    // Subscribe in real-time
-    const unsubscribe = onSnapshot(docRef, (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.data();
-        setNotifications(data[uid] || []);
+    let active = true;
+    const fetchNotifications = async () => {
+      try {
+        const response = await axios.get("/notifications/self");
+        if (active) setNotifications(response.data?.notifications || []);
+      } catch (error) {
+        console.error("Error fetching notifications:", error);
+        if (active) setNotifications([]);
+      } finally {
+        if (active) setIsLoading(false);
       }
-    });
-
-    setIsLoading(false)
-    return () => unsubscribe();
-  }, [uid]);
+    };
+    void fetchNotifications();
+    const interval = setInterval(fetchNotifications, 15000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [uid, role]);
 
   const parseToDate = (val) => {
     if (!val) return null;
@@ -83,11 +88,14 @@ const NotificationsPage = ({ uid }) => {
   };
 
   const toggleReadStatus = async (id) => {
-    const docRef = doc(db, "notification", role);
+    const notification = notifications.find((item) => item.notifID === id);
+    if (!notification) return;
+    const isRead = !notification.isRead;
     const updated = notifications.map((n) =>
-      n.notifID === id ? { ...n, isRead: !n.isRead } : n
+      n.notifID === id ? { ...n, isRead } : n
     );
-    await updateDoc(docRef, { [uid]: updated });
+    await axios.put("/notifications/self/read", { notifID: id, isRead });
+    setNotifications(updated);
   };
 
 

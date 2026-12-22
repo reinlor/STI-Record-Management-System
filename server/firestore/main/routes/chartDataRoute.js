@@ -62,6 +62,13 @@ const getDataCount = async (req, res) => {
       }
     };
 
+    const ongoingCases = caseSnap.docs.filter((doc) => doc.data().status === "On-going");
+    const todayOngoingCases = ongoingCases.filter((doc) => {
+      const data = doc.data();
+      const createdAt = parseDateSafe(data.dateCreated || data.createdAt);
+      return createdAt?.toISOString().split("T")[0] === todayStr;
+    }).length;
+
     const todaySlips =
       absentSnap.docs.filter((doc) => {
         const data = doc.data();
@@ -90,11 +97,13 @@ const getDataCount = async (req, res) => {
     res.status(200).json({
       students: studentCount,
       cases: caseCount,
+      onGoingCases: ongoingCases.length,
       pendingSlips,
       pendingForms,
       today: {
         pendingSlips: todaySlips,
         pendingForms: todayForms,
+        onGoingCases: todayOngoingCases,
       },
     });
   } catch (error) {

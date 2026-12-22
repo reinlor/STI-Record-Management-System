@@ -1,7 +1,6 @@
 import React, { createContext, useState, useEffect, useRef } from "react";
 import { signOut, onAuthStateChanged, onIdTokenChanged, browserLocalPersistence, setPersistence } from "firebase/auth";
-import { auth, db } from "./firebaseClient";
-import { doc, onSnapshot } from "firebase/firestore";
+import { auth } from "./firebaseClient";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 
@@ -122,7 +121,7 @@ const AuthProvider = ({ children }) => {
           loading: false,
         });
         setupActivityListeners();
-      } catch (err) {
+      } catch {
         // backend rejected token or no session
         delete axios.defaults.headers.common["Authorization"];
         setAuthData({
@@ -145,17 +144,8 @@ const AuthProvider = ({ children }) => {
   // Real-time notifications
   useEffect(() => {
     if (authData.role !== "Admin" && authData.role !== "Super Admin") return;
-
-    const requestRef = doc(db, "notification", "request");
-    const referralRef = doc(db, "notification", "referral");
-    const casesRef = doc(db, "notification", "cases");
-    const recordsRef = doc(db, "notification", "records");
-
-    let prevRequestIds = new Set();
-    let prevReferralIds = new Set();
-    let prevCasesIds = new Set();
-    let prevRecordsIds = new Set();
-    let initialized = { request: false, referral: false, cases: false, records: false };
+    let previousIds = null;
+    let active = true;
 
     const showToastQueue = (() => {
       const queue = [];
@@ -189,41 +179,31 @@ const AuthProvider = ({ children }) => {
       };
     })();
 
-    const handleSnapshot = (snap, prevIds, setPrevIds, collectionType) => {
-      if (!snap.exists()) return;
-      const data = snap.data().data || [];
-
-      if (!initialized[collectionType]) {
-        setPrevIds(new Set(data.map((n) => n.notifID)));
-        initialized[collectionType] = true;
-        return;
+    const pollNotifications = async () => {
+      try {
+        const response = await axios.get("/notifications/guidance");
+        if (!active) return;
+        const notifications = response.data?.notifications || [];
+        const currentIds = new Set(
+          notifications.map((notif) => `${notif.collectionType}:${notif.notifID}`)
+        );
+        if (previousIds) {
+          notifications
+            .filter((notif) => !previousIds.has(`${notif.collectionType}:${notif.notifID}`))
+            .forEach((notif) => showToastQueue(notif));
+        }
+        previousIds = currentIds;
+      } catch (error) {
+        console.error("Error fetching guidance notifications:", error);
       }
-
-      const currentIds = new Set(data.map((n) => n.notifID));
-      const newNotifs = data.filter((n) => !prevIds.has(n.notifID));
-
-      newNotifs.forEach((notif) => showToastQueue({ ...notif, collectionType }));
-      setPrevIds(currentIds);
     };
 
-    const unsubReq = onSnapshot(requestRef, (snap) =>
-      handleSnapshot(snap, prevRequestIds, (ids) => (prevRequestIds = ids), "request")
-    );
-    const unsubRef = onSnapshot(referralRef, (snap) =>
-      handleSnapshot(snap, prevReferralIds, (ids) => (prevReferralIds = ids), "referral")
-    );
-    const unsubCase = onSnapshot(casesRef, (snap) =>
-      handleSnapshot(snap, prevCasesIds, (ids) => (prevCasesIds = ids), "cases")
-    );
-    const unsubRecord = onSnapshot(recordsRef, (snap) =>
-      handleSnapshot(snap, prevRecordsIds, (ids) => (prevRecordsIds = ids), "records")
-    );
+    void pollNotifications();
+    const interval = setInterval(pollNotifications, 15000);
 
     return () => {
-      unsubReq();
-      unsubRef();
-      unsubCase();
-      unsubRecord();
+      active = false;
+      clearInterval(interval);
     };
   }, [authData.role]);
 

@@ -1,0 +1,40 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // These documents contain published dashboard content, not user records.
+    match /content/{contentId} {
+      allow get: if signedIn() && contentId in [
+        'announcement',
+        'wellness',
+        'shsStudentHandbook',
+        'collegeStudentHandbook'
+      ];
+    }
+
+    // Student profile document IDs are Firebase Auth UIDs. Only that user may
+    // read their own profile document; profile edits go through Express.
+    match /students/{studentId} {
+      allow get: if signedIn() && request.auth.uid == studentId;
+    }
+
+    // Student request screens issue queries constrained by sid == auth.uid.
+    match /absentSlips/{slipId} {
+      allow get, list: if signedIn() && resource.data.sid == request.auth.uid;
+    }
+
+    match /incidentReport/{reportId} {
+      allow get, list: if signedIn() && resource.data.sid == request.auth.uid;
+    }
+
+    // All other client reads and writes are denied, including writes to the
+    // explicitly readable documents above.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

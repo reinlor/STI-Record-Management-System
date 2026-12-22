@@ -12,8 +12,6 @@ import {
   ChevronRight,
 } from "lucide-react";
 import LoadingDots from "../../../component/Loading";
-import { collection, onSnapshot, query, orderBy } from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
 
 function BackNRestore() {
   const { authData } = useContext(AuthContext);
@@ -57,53 +55,35 @@ function BackNRestore() {
 
   useEffect(() => {
     setIsLoading(true);
-
-    let logsInitialized = false;
-    let scheduleInitialized = false;
-
-    const logsQuery = query(collection(db, "backupLogs"), orderBy("time", "desc"));
-    const unsubscribeLogs = onSnapshot(logsQuery, (snapshot) => {
-      const newLogs = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-
-      newLogs.sort((a, b) => {
-        const aDate = parseDate(a.time) || parseDate(a.createdAt);
-        const bDate = parseDate(b.time) || parseDate(b.createdAt);
-
-        return bDate - aDate;
-      });
-
-      console.log("🧩 Raw backup logs:", newLogs);
-      console.log("Parsed log times:", newLogs.map(l => ({
-        id: l.id,
-        raw: l.time,
-        parsed: parseDate(l.time)
-      })));
-      setLogs(newLogs);
-      logsInitialized = true;
-      if (scheduleInitialized) setIsLoading(false);
-    });
-
-    const unsubscribeSchedule = onSnapshot(collection(db, "backupSettings"), (snapshot) => {
-      snapshot.forEach((doc) => {
-        if (doc.id === "schedule") {
-          const data = doc.data();
-          if (data?.schedule) setSchedule(data.schedule);
-          if (data?.nextBackup) setNextBackup(data.nextBackup);
-        }
-      });
-      scheduleInitialized = true;
-      if (logsInitialized) setIsLoading(false);
-    });
-
+    let active = true;
+    const fetchBackupStatus = async () => {
+      try {
+        const [logsResponse, scheduleResponse] = await Promise.all([
+          axios.get("/backup/logs"),
+          axios.get("/backup/schedule"),
+        ]);
+        if (!active) return;
+        const newLogs = (logsResponse.data?.logs || []).sort((a, b) => {
+          const aDate = parseDate(a.time) || parseDate(a.createdAt);
+          const bDate = parseDate(b.time) || parseDate(b.createdAt);
+          return (bDate?.getTime() || 0) - (aDate?.getTime() || 0);
+        });
+        setLogs(newLogs);
+        setSchedule(scheduleResponse.data?.schedule || "none");
+        setNextBackup(scheduleResponse.data?.nextBackup || null);
+      } catch (error) {
+        if (active) console.error("Error fetching backup status:", error);
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void fetchBackupStatus();
+    const interval = setInterval(fetchBackupStatus, 15000);
     return () => {
-      unsubscribeLogs();
-      unsubscribeSchedule();
+      active = false;
+      clearInterval(interval);
     };
   }, []);
-
   const handleScheduleChange = async (e) => {
     const value = e.target.value;
     setSchedule(value);

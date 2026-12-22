@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from "react";
+import React, { useState, useEffect, useContext, useCallback } from "react";
 import TeacherTopbar from "./modules/TeacherTopbar";
 import ChangePasswordModal from "../../component/ChangePasswordModal.jsx";
 import TeacherDashboard from "./content/TeacherDashboard.jsx";
@@ -7,9 +7,7 @@ import ViewRequest from "./content/ViewRequest";
 import NotificationsPage from "../../component/NotificationPage.jsx";
 import { AuthContext } from "../../AuthProvider";
 import { toast } from "react-toastify";
-// Firebase imports for real-time data
-import { collection, onSnapshot, query, where } from "firebase/firestore";
-import { db } from "../../firebaseClient.js";
+import axios from "axios";
 
 export default function TeacherHomepage() {
   const { authData, logout } = useContext(AuthContext);
@@ -23,34 +21,34 @@ export default function TeacherHomepage() {
     return savedPage || "dashboard";
   });
 
-  const setupRealtimeReferralListener = (teacherID) => {
+  const setupRealtimeReferralListener = useCallback((teacherID) => {
     if (!teacherID) return () => { };
 
     setIsLoading(true);
-
-    const referralQuery = query(
-      collection(db, "referralForm"),
-      where("employeeID", "==", teacherID)
-    );
-
-    // real-time listener
-    const unsubscribe = onSnapshot(referralQuery, (snapshot) => {
-      const data = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      setReferralData(data);
-      setIsLoading(false);
-    }, (error) => {
-      console.error("Error fetching real-time referral data:", error);
-      toast.error("Failed to load referral data in real-time.");
-      setReferralData([]);
-      setIsLoading(false);
-    });
-    
-    setIsLoading(false)
-    return unsubscribe;
-  };
+    let active = true;
+    const fetchReferrals = async () => {
+      try {
+        const response = await axios.get(`/referral/get/employee/${encodeURIComponent(teacherID)}`);
+        if (active) setReferralData(Array.isArray(response.data) ? response.data : []);
+      } catch (error) {
+        if (active) {
+          setReferralData([]);
+          if (error.response?.status !== 404) {
+            console.error("Error fetching referral data:", error);
+            toast.error("Failed to load referral data.");
+          }
+        }
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void fetchReferrals();
+    const interval = setInterval(fetchReferrals, 15000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   useEffect(() => {
     sessionStorage.setItem("selectedPage", selected);
@@ -68,9 +66,9 @@ export default function TeacherHomepage() {
 
     // Clean up the listener when the component unmounts or authData changes
     return () => unsubscribe();
-  }, [authData]);
+  }, [authData, setupRealtimeReferralListener]);
 
-  const handlePasswordChange = (currentPassword, newPassword) => {
+  const handlePasswordChange = () => {
     toast.success("Password change successfully!");
     // NOTE: Replace with backend password change logic
   };

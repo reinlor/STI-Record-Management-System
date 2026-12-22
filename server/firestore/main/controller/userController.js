@@ -272,6 +272,20 @@ const getSessionUser = async (req, res) => {
   }
 };
 
+const getAuditLog = async (_req, res) => {
+  try {
+    const snapshot = await myAdmin.firestore()
+      .collection("auditLog")
+      .orderBy("date", "desc")
+      .get();
+    const entries = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    return res.status(200).json(entries);
+  } catch (error) {
+    console.error("Error fetching audit log:", error);
+    return res.status(500).json({ error: "Failed to fetch audit log" });
+  }
+};
+
 
 const resetPassword = createPasswordResetHandler({
   generateLink: (email) => admin.auth().generatePasswordResetLink(email),
@@ -288,5 +302,6 @@ module.exports = {
   getUserByID,
   resetPassword,
   logoutUser,
-  getSessionUser
+  getSessionUser,
+  getAuditLog
 };

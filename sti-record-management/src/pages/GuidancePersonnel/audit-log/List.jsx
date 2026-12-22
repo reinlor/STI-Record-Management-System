@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
+import axios from "axios";
 import LoadingDots from "../../../component/Loading.jsx";
 
 export default function List({ searchTerm, sortOrder }) {
@@ -12,24 +11,26 @@ export default function List({ searchTerm, sortOrder }) {
 
     useEffect(() => {
         setIsLoading(true);
-
-        const unsubscribe = onSnapshot(
-            collection(db, "auditLog"),
-            (snapshot) => {
-                const list = snapshot.docs.map((doc) => ({
-                    id: doc.id,
-                    ...doc.data(),
-                }));
-                setAuditList(list);
-                setIsLoading(false);
-            },
-            (error) => {
-                console.error("Error fetching audit log:", error);
-                setIsLoading(false);
+        let active = true;
+        const fetchAuditLog = async () => {
+            try {
+                const response = await axios.get("/user/audit-log");
+                if (active) setAuditList(Array.isArray(response.data) ? response.data : []);
+            } catch (error) {
+                if (active) {
+                    console.error("Error fetching audit log:", error);
+                    setAuditList([]);
+                }
+            } finally {
+                if (active) setIsLoading(false);
             }
-        );
-
-        return () => unsubscribe();
+        };
+        void fetchAuditLog();
+        const interval = setInterval(fetchAuditLog, 30000);
+        return () => {
+            active = false;
+            clearInterval(interval);
+        };
     }, []);
 
     useEffect(() => {

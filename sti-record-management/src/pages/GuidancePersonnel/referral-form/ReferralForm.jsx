@@ -12,8 +12,6 @@ import {
   ChevronRight,
   FileEdit
 } from 'lucide-react';
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
 
 const PRIORITY_LEVELS = [
   { value: "", label: "All Priorities" },
@@ -240,25 +238,26 @@ function ReferralFormProcessing() {
 
   useEffect(() => {
     setIsLoading(true);
-
-    const unsubscribe = onSnapshot(
-      collection(db, "referralForm"),
-      (snapshot) => {
-        const list = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
-        setReferralData(list);
-        setIsLoading(false);
-      },
-
-      (error) => {
-        console.error("Error fetching referral list:", error);
-        setIsLoading(false);
+    let active = true;
+    const fetchReferrals = async () => {
+      try {
+        const response = await axios.get("/referral/getAll");
+        if (active) setReferralData(Array.isArray(response.data) ? response.data : []);
+      } catch (error) {
+        if (active) {
+          setReferralData([]);
+          if (error.response?.status !== 404) console.error("Error fetching referral list:", error);
+        }
+      } finally {
+        if (active) setIsLoading(false);
       }
-    );
-
-    return () => unsubscribe();
+    };
+    void fetchReferrals();
+    const interval = setInterval(fetchReferrals, 15000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, []);
 
   const openForm = async (ref) => {

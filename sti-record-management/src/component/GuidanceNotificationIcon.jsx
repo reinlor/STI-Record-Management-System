@@ -1,15 +1,10 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Bell, ClipboardList, FilePen, FilePlus } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { doc, onSnapshot } from "firebase/firestore";
-import { db } from "../firebaseClient";
+import axios from "axios";
 
 const GuidanceNotificationIcon = () => {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [requests, setRequests] = useState([]);
-  const [referrals, setReferrals] = useState([]);
-  const [cases, setCases] = useState([]);
-  const [records, setRecords] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
@@ -40,50 +35,23 @@ const GuidanceNotificationIcon = () => {
   };
 
   useEffect(() => {
-    const requestRef = doc(db, "notification", "request");
-    const referralRef = doc(db, "notification", "referral");
-    const casesRef = doc(db, "notification", "cases");
-    const recordsRef = doc(db, "notification", "records");
-
-    const unsubscribeRequest = onSnapshot(requestRef, (requestSnapshot) => {
-      const requestData = requestSnapshot.exists()
-        ? requestSnapshot.data().data || []
-        : [];
-      setRequests(requestData.map((n) => ({ ...n, collectionType: "request" })));
-    });
-
-    const unsubscribeReferral = onSnapshot(referralRef, (referralSnapshot) => {
-      const referralData = referralSnapshot.exists()
-        ? referralSnapshot.data().data || []
-        : [];
-      setReferrals(referralData.map((n) => ({ ...n, collectionType: "referral" })));
-    });
-
-    const unsubscribeCases = onSnapshot(casesRef, (casesSnapshot) => {
-      const referralData = casesSnapshot.exists()
-        ? casesSnapshot.data().data || []
-        : [];
-      setCases(referralData.map((n) => ({ ...n, collectionType: "cases" })));
-    });
-
-    const unsubscribeRecords = onSnapshot(recordsRef, (recordSnapshot) => {
-      const referralData = recordSnapshot.exists()
-        ? recordSnapshot.data().data || []
-        : [];
-      setRecords(referralData.map((n) => ({ ...n, collectionType: "records" })));
-    });
-
+    let active = true;
+    const fetchNotifications = async () => {
+      try {
+        const response = await axios.get("/notifications/guidance");
+        if (active) setNotifications(response.data?.notifications || []);
+      } catch (error) {
+        console.error("Error fetching guidance notifications:", error);
+        if (active) setNotifications([]);
+      }
+    };
+    void fetchNotifications();
+    const interval = setInterval(fetchNotifications, 15000);
     return () => {
-      unsubscribeRequest();
-      unsubscribeReferral();
-      unsubscribeCases();
-      unsubscribeRecords();
+      active = false;
+      clearInterval(interval);
     };
   }, []);
-
-  useEffect(() => {
-    setNotifications([...requests, ...referrals, ...cases, ...records]);
-  }, [requests, referrals, cases, records]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {

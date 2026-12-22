@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from "react";
 import { Megaphone } from "lucide-react";
-import axios from "axios";
 import LoadingDots from "../../../component/Loading";
 import { db } from "../../../firebaseClient";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -49,10 +48,6 @@ export default function TeacherDashboard() {
         }
 
         setLoading(false)
-
-        return () => {
-          unsubAnnouncements();
-        }
       },
       (err) => {
         console.error("Announcement listener error:", err);
@@ -60,6 +55,7 @@ export default function TeacherDashboard() {
         setLoading(false)
       }
     );
+    return () => unsubAnnouncements();
   }, []);
 
   const toggleExpand = (index) => {

@@ -1,15 +1,14 @@
 import React, { useState, useRef, useEffect, useContext } from "react";
 import { AuthContext } from '../AuthProvider.jsx';
 import { Bell, Check, X, ClipboardList, Clock } from "lucide-react";
-import { doc, onSnapshot, updateDoc } from "firebase/firestore";
-import { db } from "../firebaseClient";
+import axios from "axios";
 
 const NotificationIcon = ({ setSelected }) => {
   const { authData } = useContext(AuthContext);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const uid = authData?.user?.uid
-  const role = authData?.user?.role.toLowerCase() || 'student'
+  const role = (authData?.user?.role || 'student').toLowerCase();
 
   const dropdownRef = useRef(null);
 
@@ -19,19 +18,18 @@ const NotificationIcon = ({ setSelected }) => {
 
   const markAllAsRead = async () => {
     if (!uid) return;
-    const docRef = doc(db, "notification", role);
-
     const updated = notifications.map((n) => ({ ...n, isRead: true }));
-    await updateDoc(docRef, { [uid]: updated });
+    await axios.put("/notifications/self/read", {});
+    setNotifications(updated);
   };
 
   const handleNotificationClick = async (id) => {
     if (!uid) return;
-    const docRef = doc(db, "notification", role);
     const updated = notifications.map((n) =>
       n.notifID === id ? { ...n, isRead: true } : n
     );
-    await updateDoc(docRef, { [uid]: updated });
+    await axios.put("/notifications/self/read", { notifID: id });
+    setNotifications(updated);
   };
 
   useEffect(() => {
@@ -46,17 +44,23 @@ const NotificationIcon = ({ setSelected }) => {
 
   useEffect(() => {
     if (!uid) return;
-    const docRef = doc(db, "notification", role);
-
-    const unsubscribe = onSnapshot(docRef, (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.data();
-        setNotifications(data[uid] || []);
+    let active = true;
+    const fetchNotifications = async () => {
+      try {
+        const response = await axios.get("/notifications/self");
+        if (active) setNotifications(response.data?.notifications || []);
+      } catch (error) {
+        console.error("Error fetching notifications:", error);
+        if (active) setNotifications([]);
       }
-    });
-
-    return () => unsubscribe();
-  }, [uid]);
+    };
+    void fetchNotifications();
+    const interval = setInterval(fetchNotifications, 15000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [uid, role]);
 
   const parseToDate = (val) => {
     if (!val) return null;

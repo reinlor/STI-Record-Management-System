@@ -9,11 +9,12 @@ const {
   getUserByID,
   resetPassword,
   logoutUser,
-  getSessionUser
+  getSessionUser,
+  getAuditLog
 } = require("../controller/userController.js");
 
 const router = express.Router();
-const { requireAccountManagement } = require("../../../middleware/rbac");
+const { requireAccountManagement, requireGuidanceRole } = require("../../../middleware/rbac");
 
 router.post("/authenticate", authenticateUser);
 router.post("/logout", logoutUser);
@@ -25,5 +26,6 @@ router.post("/create", requireAccountManagement, addUser);
 router.delete("/:id", requireAccountManagement, deleteUser);
 router.put("/update/:uid", requireAccountManagement, updateUser);
 router.get("/me", getSessionUser);                // get user session
+router.get("/audit-log", requireGuidanceRole, getAuditLog);
 
 module.exports = router;

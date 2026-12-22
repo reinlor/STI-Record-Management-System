@@ -11,7 +11,7 @@ export default function StudentDashboard() {
   const [handbooks, setHandbooks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [selectedPDF, setSelectedPDF] = useState(null);
+  const [selectedPDF] = useState(null);
 
   useEffect(() => {
     setLoading(true);
