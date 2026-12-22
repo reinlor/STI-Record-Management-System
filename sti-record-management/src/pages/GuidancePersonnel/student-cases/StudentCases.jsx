@@ -156,12 +156,12 @@ function StudentCases() {
             }
         };
         void fetchCases();
-        const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchCases(); }, 60000);
+        const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchCases(); }, 60000);
         return () => {
             active = false;
-            clearInterval(interval);
+            if (interval) clearInterval(interval);
         };
-    }, []);
+    }, [authData?.isGuest]);
 
     // Priority Helper
     const getPriorityInfo = (priority) => {

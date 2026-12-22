@@ -1,9 +1,11 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useContext } from "react";
 import { Bell, ClipboardList, FilePen, FilePlus } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
+import { AuthContext } from "../AuthProvider.jsx";
 
 const GuidanceNotificationIcon = () => {
+  const { authData } = useContext(AuthContext) || { authData: {} };
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const dropdownRef = useRef(null);
@@ -46,12 +48,12 @@ const GuidanceNotificationIcon = () => {
       }
     };
     void fetchNotifications();
-    const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchNotifications(); }, 60000);
+    const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchNotifications(); }, 60000);
     return () => {
       active = false;
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
     };
-  }, []);
+  }, [authData?.isGuest]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {

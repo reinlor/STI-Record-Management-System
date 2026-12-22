@@ -1,7 +1,8 @@
 // client/src/wellnessSummary/WellnessSummaryReport.jsx
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useContext } from "react";
 import axios from "axios";
+import { AuthContext } from "../../../../AuthProvider.jsx";
 import { Bar } from "react-chartjs-2";
 import {
     Chart as ChartJS,
@@ -20,6 +21,7 @@ import html2canvas from "html2canvas-pro"; // Use html2canvas-pro to support okl
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
 export default function WellnessSummary({ onBack }) {
+    const { authData } = useContext(AuthContext);
     const [summaries, setSummaries] = useState([]);
     const [selected, setSelected] = useState(null); // surveyName
     const [detail, setDetail] = useState(null);
@@ -142,14 +144,14 @@ export default function WellnessSummary({ onBack }) {
     };
 
     useEffect(() => {
-        if (detail?.questions) {
+        if (detail?.questions && !authData?.isGuest) {
             detail.questions.forEach(q => {
                 if (!aiInterpretations[q.question]) {
                     fetchAIInterpretation(q.question, q.percentages);
                 }
             });
         }
-    }, [detail]);
+    }, [detail, authData?.isGuest]);
 
     return (
         <div className="bg-gray-100 h-full">

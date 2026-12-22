@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useContext } from "react";
 import axios from "axios";
+import { AuthContext } from "../../../AuthProvider.jsx";
 
 import StatCard from "./blocks/StatCard";
 import ViolationFrequency from "./blocks/ViolationFrequency";
@@ -11,6 +12,7 @@ import ModuleShortcuts from "./blocks/ModuleShortcuts";
 import TodoList from "./blocks/TodoList";
 
 const App = () => {
+    const { authData } = useContext(AuthContext);
     const [isLoading, setIsLoading] = useState(true);
     const [allData, setAllData] = useState([]);
     const [slipData, setSlipData] = useState([]);
@@ -59,12 +61,12 @@ const App = () => {
             }
         };
         void fetchDashboard();
-        const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchDashboard(); }, 60000);
+        const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchDashboard(); }, 60000);
         return () => {
             active = false;
-            clearInterval(interval);
+            if (interval) clearInterval(interval);
         };
-    }, []);
+    }, [authData?.isGuest]);
 
 
     useEffect(() => {

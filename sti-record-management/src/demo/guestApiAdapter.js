@@ -6,7 +6,7 @@ let originalAdapter;
 let originalFetch;
 let warningPaths = new Set();
 
-const notifyBlocked = () => window.dispatchEvent(new CustomEvent("guest-read-only"));
+export const notifyGuestReadOnly = () => window.dispatchEvent(new CustomEvent("guest-read-only"));
 const pathOf = (url) => {
   try { return new URL(url, window.location.origin).pathname + new URL(url, window.location.origin).search; }
   catch { return String(url || ""); }
@@ -20,7 +20,7 @@ export function installGuestApiAdapter() {
     const method = (config.method || "get").toUpperCase();
     const url = config.url || "";
     if (method !== "GET" && method !== "HEAD") {
-      notifyBlocked();
+      notifyGuestReadOnly();
       const error = new Error("Guest Mode is read-only — changes aren't saved.");
       error.config = config;
       error.code = "GUEST_READ_ONLY";
@@ -40,7 +40,7 @@ export function installGuestApiAdapter() {
     const method = (init.method || input?.method || "GET").toUpperCase();
     const url = typeof input === "string" || input instanceof URL ? String(input) : input.url;
     if (method !== "GET" && method !== "HEAD") {
-      notifyBlocked();
+      notifyGuestReadOnly();
       return new Response(JSON.stringify({ message: "Guest Mode is read-only — changes aren't saved." }), { status: 403, headers: { "Content-Type": "application/json" } });
     }
     const data = getGuestResponse(pathOf(url));

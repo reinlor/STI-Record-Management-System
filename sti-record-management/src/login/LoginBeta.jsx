@@ -261,15 +261,6 @@ function LoginBeta() {
                 Back to Login
               </button>
               {errorMsg && <p className="mt-4 text-red-500 text-sm text-center font-medium">{errorMsg}</p>}
-              <section className="w-full max-w-md mt-7 border-t border-gray-200 pt-5 text-center">
-                <h3 className="text-sm font-semibold text-gray-700">Explore Guest Mode (No Login)</h3>
-                <p className="mt-1 text-xs text-gray-500">Read-only preview using fictional sample data.</p>
-                <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <button type="button" onClick={() => launchGuest("Admin")} className="rounded-lg border border-[#0172B9] px-3 py-2 text-sm font-medium text-[#0172B9] hover:bg-blue-50">Guidance / Admin</button>
-                  <button type="button" onClick={() => launchGuest("Teacher")} className="rounded-lg border border-[#0172B9] px-3 py-2 text-sm font-medium text-[#0172B9] hover:bg-blue-50">Teacher</button>
-                  <button type="button" onClick={() => launchGuest("Student")} className="rounded-lg border border-[#0172B9] px-3 py-2 text-sm font-medium text-[#0172B9] hover:bg-blue-50">Student</button>
-                </div>
-              </section>
             </form>
           ) : (
             <form className="w-full max-w-md flex flex-col items-center" onSubmit={handleLogin}>
@@ -329,6 +320,15 @@ function LoginBeta() {
               {errorMsg && <p className="mt-4 text-red-500 text-sm text-center font-medium">{errorMsg}</p>}
             </form>
           )}
+          <section className="w-full max-w-md mt-7 border-t border-gray-200 pt-5 text-center">
+            <h3 className="text-sm font-semibold text-gray-700">Explore Guest Mode (No Login)</h3>
+            <p className="mt-1 text-xs text-gray-500">Read-only preview using fictional sample data.</p>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button type="button" onClick={() => launchGuest("Admin")} className="rounded-lg border border-[#0172B9] px-3 py-2 text-sm font-medium text-[#0172B9] hover:bg-blue-50">Guidance / Admin</button>
+              <button type="button" onClick={() => launchGuest("Teacher")} className="rounded-lg border border-[#0172B9] px-3 py-2 text-sm font-medium text-[#0172B9] hover:bg-blue-50">Teacher</button>
+              <button type="button" onClick={() => launchGuest("Student")} className="rounded-lg border border-[#0172B9] px-3 py-2 text-sm font-medium text-[#0172B9] hover:bg-blue-50">Student</button>
+            </div>
+          </section>
         </div>
       </div>
     </div>

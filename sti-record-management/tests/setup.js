@@ -32,13 +32,18 @@ vi.mock("firebase/firestore", () => ({
   getDoc: vi.fn(), getDocs: vi.fn(), setDoc: vi.fn(), updateDoc: vi.fn(),
 }));
 vi.mock("axios", () => {
+  const dispatch = (method) => vi.fn(async (url, dataOrConfig, maybeConfig) => {
+    const config = method === "get" || method === "delete" ? (dataOrConfig || {}) : (maybeConfig || {});
+    const adapter = axios.defaults.adapter;
+    if (adapter) return adapter({ ...config, url, method, data: method === "get" || method === "delete" ? config.data : dataOrConfig });
+    return { data: {} };
+  });
   const axios = {
-    get: vi.fn().mockResolvedValue({ data: {} }),
-    post: vi.fn().mockResolvedValue({ data: {} }),
-    put: vi.fn().mockResolvedValue({ data: {} }),
-    delete: vi.fn().mockResolvedValue({ data: {} }),
-    defaults: { headers: { common: {} } },
+    get: null, post: null, put: null, patch: null, delete: null,
+    defaults: { headers: { common: {} }, adapter: null },
   };
+  axios.get = dispatch("get"); axios.post = dispatch("post"); axios.put = dispatch("put");
+  axios.patch = dispatch("patch"); axios.delete = dispatch("delete");
   return { default: axios };
 });
 

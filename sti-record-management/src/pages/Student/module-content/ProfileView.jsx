@@ -8,6 +8,7 @@ import LoadingDots from "../../../component/Loading.jsx";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "../../../firebaseClient";
 import { mockData } from "../../../demo/mockData";
+import { notifyGuestReadOnly } from "../../../demo/guestApiAdapter";
 
 const getMedicalCertType = (url) => url.endsWith('.pdf') ? 'application/pdf' : 'image';
 
@@ -1852,7 +1853,10 @@ export default function ProfileView() {
           </h2>
           {!isEditing && (
             <button
-              onClick={() => setIsEditing(true)}
+              onClick={() => {
+                if (authData?.isGuest) return notifyGuestReadOnly();
+                setIsEditing(true);
+              }}
               className="flex items-center justify-center text-black font-semibold px-5 py-2 rounded-xl border-none bg-yellow-400 shadow-md hover:bg-yellow-500 hover:shadow-lg hover:-translate-y-0.5 transform transition-all duration-200 text-sm self-start sm:self-center cursor-pointer"
             >
               <Pencil className="w-4 h-4 mr-2" />
@@ -1874,11 +1878,12 @@ export default function ProfileView() {
               Cancel
             </button>
             <button
-              onClick={
-                selectedCategory === "Health" ? handleHealthSave :
-                selectedCategory === "Interests and Hobbies" ? handleInterestsSave :
-                handleSave
-              }
+              onClick={() => {
+                if (authData?.isGuest) return notifyGuestReadOnly();
+                return (selectedCategory === "Health" ? handleHealthSave :
+                  selectedCategory === "Interests and Hobbies" ? handleInterestsSave :
+                  handleSave)();
+              }}
               className="bg-yellow-400 font-semibold text-black px-6 py-2 rounded-xl text-sm shadow-md hover:bg-yellow-500 hover:shadow-lg hover:-translate-y-0.5 transform transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-yellow-400 cursor-pointer"
             >
               Save

@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useContext } from "react";
 import { Bell, ClipboardList, FilePen, FilePlus, ChevronLeft, ChevronRight } from "lucide-react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import LoadingDots from "./Loading";
+import { AuthContext } from "../AuthProvider.jsx";
 
 const getVisiblePageNumbers = (currentPage, totalPages, maxVisible = 5) => {
   const pages = [];
@@ -21,6 +22,7 @@ const getVisiblePageNumbers = (currentPage, totalPages, maxVisible = 5) => {
 };
 
 const GuidanceNotificationPage = () => {
+  const { authData } = useContext(AuthContext) || { authData: {} };
   const [notifications, setNotifications] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
@@ -96,12 +98,12 @@ const GuidanceNotificationPage = () => {
       }
     };
     void fetchNotifications();
-    const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchNotifications(); }, 60000);
+    const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchNotifications(); }, 60000);
     return () => {
       active = false;
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
     };
-  }, []);
+  }, [authData?.isGuest]);
 
   const today = new Date();
   const isToday = (d) =>

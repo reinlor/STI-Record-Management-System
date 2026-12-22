@@ -253,12 +253,12 @@ function ReferralFormProcessing() {
       }
     };
     void fetchReferrals();
-    const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchReferrals(); }, 60000);
+    const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchReferrals(); }, 60000);
     return () => {
       active = false;
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
     };
-  }, []);
+  }, [authData?.isGuest]);
 
   const openForm = async (ref) => {
     console.log(ref);

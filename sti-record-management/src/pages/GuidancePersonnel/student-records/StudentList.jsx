@@ -172,12 +172,12 @@ function StudentList() {
             }
         };
         void fetchStudents();
-        const interval = setInterval(() => { if (document.visibilityState !== "hidden") void fetchStudents(); }, 60000);
+        const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchStudents(); }, 60000);
         return () => {
             active = false;
-            clearInterval(interval);
+            if (interval) clearInterval(interval);
         };
-    }, []);
+    }, [authData?.isGuest]);
 
     if (loading) {
         return <LoadingDots />;

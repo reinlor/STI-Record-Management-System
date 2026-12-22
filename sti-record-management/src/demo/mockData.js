@@ -14,7 +14,7 @@ const absentSlips = [
 ];
 const incidentReports = [{ id: "incident-demo-001", sid: "guest-demo-student", typeOfSlip: "Incident Report", narrativeReport: "Fictional classroom incident used for interface preview.", status: "In Progress", timeCreated: "2026-11-15T10:00:00.000Z" }];
 const referrals = [{ id: "referral-demo-001", studentName: "Riley Quinn Example", sid: "STU-DEMO-001", teacherName: "Taylor Example", employeeID: "EMP-DEMO-001", subject: "Study support", reason: "Fictional referral for academic planning.", status: "Pending", timeCreated: stamp }];
-const surveys = [{ surveyName: "Demo Student Wellness Check", description: "Fictional sample survey for exploring the wellness screens.", isReleased: true, questions: [{ question: "How manageable does your weekly workload feel?", type: "scale" }, { question: "Which study support would help you most?", type: "multiple-choice", options: ["Planning", "Quiet study space", "Peer group"] }] }];
+const surveys = [{ surveyName: "Demo Student Wellness Check", description: "Fictional sample survey for exploring the wellness screens.", isReleased: true, questions: [{ question: "How manageable does your weekly workload feel?", category: "Study habits", type: "multiple-choice", options: ["Very manageable", "Somewhat manageable", "I could use support"] }, { question: "Which study support would help you most?", category: "Study habits", type: "multiple-choice", options: ["Planning", "Quiet study space", "Peer group"] }] }];
 const content = {
   announcement: { messages: announcements }, wellness: { link: "https://example.edu/demo/wellness" },
   shsStudentHandbook: { link: "https://example.edu/demo/shs-handbook" }, studentHandbook: { link: "https://example.edu/demo/student-handbook" }, collegeStudentHandbook: { link: "https://example.edu/demo/college-handbook" },
@@ -29,7 +29,7 @@ export const mockData = {
   offenses: content.offenses.offenses,
   wellness: { content: [{ title: "Pause and reset", description: "Try a brief breathing break between study sessions." }], surveys, themes: ["Sample wellbeing"] },
   surveys,
-  summary: [{ surveyName: surveys[0].surveyName, totalResponses: 18, chartData: { labels: ["Often", "Sometimes", "Rarely"], values: [6, 9, 3] }, summary: { labels: ["Often", "Sometimes", "Rarely"], values: [6, 9, 3] } }],
+  summary: [{ surveyName: surveys[0].surveyName, totalSubmissions: 18, totalResponses: 18, chartData: { labels: ["Often", "Sometimes", "Rarely"], values: [6, 9, 3] }, summary: { labels: ["Often", "Sometimes", "Rarely"], values: [6, 9, 3] }, questions: [{ question: "How manageable does your weekly workload feel?", totalResponses: 18, counts: { "Very manageable": 6, "Somewhat manageable": 9, "I could use support": 3 }, percentages: { "Very manageable": 33, "Somewhat manageable": 50, "I could use support": 17 } }] }],
   notifications: [{ notifID: "notif-demo-001", from: "Demo Guidance Desk", subject: "Sample notice", message: "This is fictional demo content.", isRead: false, collectionType: "referral" }],
   auditLogs: [{ id: "audit-demo-001", actor: "Casey Sample (Guest)", action: "Viewed demo dashboard", timestamp: stamp }],
   backupLogs: [{ id: "backup-demo-001", status: "Sample only", createdAt: "2026-11-17T02:00:00.000Z" }], backupSchedule: { schedule: "Weekly (sample)" },
@@ -51,21 +51,21 @@ function byPath(path) {
   if (p.startsWith("/cases/allViolations/")) return [];
   if (p === "/notifications/guidance" || p === "/notifications/self") return { notifications: mockData.notifications };
   if (p === "/chartData/retrieve") return [
-    { id: "studentCase", data: [{ sid: "STU-DEMO-001", name: "Riley Quinn Example", section: "12-A", schoolYear: "2026–2027 (sample)" }] },
-    { id: "slip-n-pass", data: [{ type: "Absent Slip", count: 2, schoolYear: "2026–2027 (sample)" }] },
+    { id: "studentCase", data: [{ sid: "STU-DEMO-001", name: "Riley Quinn Example", section: "12-A", type: "Academic support", date: "2026-12-18T09:00:00.000Z", schoolYear: "2026–2027 (sample)" }] },
+    { id: "slip-n-pass", data: [{ type: "Absent Slip", date: "2026-12-12T09:00:00.000Z", schoolYear: "2026–2027 (sample)" }, { type: "Absent Slip", date: "2026-12-18T09:00:00.000Z", schoolYear: "2026–2027 (sample)" }, { type: "Incident Report", date: "2026-12-15T09:00:00.000Z", schoolYear: "2026–2027 (sample)" }] },
   ];
   if (p === "/chartData/counters") return { students: 3, cases: 1, referrals: 1, absentSlips: 2 };
   if (p === "/user/audit-log") return mockData.auditLogs;
   if (p === "/user/") return mockData.users;
   if (p === "/backup/logs") return { logs: mockData.backupLogs };
   if (p === "/backup/schedule") return mockData.backupSchedule;
-  if (p === "/exam/survey/getAll") return { surveys };
+  if (p === "/exam/survey/getAll") return { surveys: Object.fromEntries(surveys.map((survey) => [survey.surveyName, survey])) };
   if (p.startsWith("/exam/survey/get/")) return surveys[0];
   if (p === "/exam/questions/databank") return { questions: surveys[0].questions };
   if (p === "/exam/theme/get") return mockData.wellness.themes;
   if (p.startsWith("/exam-response/check/")) return { hasAnswered: false };
-  if (p === "/summary/getAll") return mockData.summary;
-  if (p.startsWith("/summary/getRaw/")) return { responses: [], data: [] };
+  if (p === "/summary/getAll") return { summaries: mockData.summary };
+  if (p.startsWith("/summary/getRaw/")) return { responses: [{ studentId: "STU-DEMO-001", responses: [{ question: "How manageable does your weekly workload feel?", selectedAnswer: "Somewhat manageable" }] }], data: [] };
   if (p.startsWith("/summary/get/")) return mockData.summary[0];
   if (p.startsWith("/content/")) {
     const key = p.slice("/content/".length).replace(/\/get$/, "");
