@@ -2,6 +2,7 @@
 
 
 :root {
+  --guest-banner-height: 0px;
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.5;
   font-weight: 400;
@@ -15,6 +16,8 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+body:has(.guest-mode-banner) { padding-top: var(--guest-banner-height); }
 
 /* Pang loading animation */
 @keyframes pulseDot {

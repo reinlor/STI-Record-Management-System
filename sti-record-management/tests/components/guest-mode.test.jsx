@@ -8,6 +8,7 @@ import { onSnapshot } from "firebase/firestore";
 import AuthProvider, { AuthContext } from "../../src/AuthProvider.jsx";
 import LoginBeta from "../../src/login/LoginBeta.jsx";
 import ProtectedRoute from "../../src/ProtectedRoute.jsx";
+import Sidebar from "../../src/component/SideBar.jsx";
 import Dashboard from "../../src/pages/GuidancePersonnel/dashboard/Dashboard.jsx";
 import StudentList from "../../src/pages/GuidancePersonnel/student-records/StudentList.jsx";
 import StudentDashboard from "../../src/pages/Student/module-content/StudentDashboard.jsx";
@@ -33,15 +34,24 @@ function RouteContent() {
   return <main data-testid="route-content">{dashboardByPath[location.pathname] || location.pathname}</main>;
 }
 
-function GuestApp() {
+function GuestApp({ initialEntry = "/login", onPathChange } = {}) {
+  function PathObserver() {
+    const location = useLocation();
+    useEffect(() => { onPathChange?.(location.pathname); }, [location.pathname]);
+    return null;
+  }
+
   return (
-    <MemoryRouter initialEntries={["/login"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <AuthProvider>
+        <PathObserver />
         <Routes>
+          <Route path="/" element={<LoginBeta />} />
           <Route path="/login" element={<LoginBeta />} />
-          <Route path="/guidance" element={<RouteContent />} />
-          <Route path="/educator" element={<RouteContent />} />
-          <Route path="/pupil" element={<RouteContent />} />
+          <Route path="/guidance" element={<ProtectedRoute requiredRole={["Admin", "Disciplinary", "Super Admin"]}><RouteContent /></ProtectedRoute>} />
+          <Route path="/educator" element={<ProtectedRoute requiredRole="Teacher"><RouteContent /></ProtectedRoute>} />
+          <Route path="/pupil" element={<ProtectedRoute requiredRole="Student"><RouteContent /></ProtectedRoute>} />
+          <Route path="/pupil/profile" element={<ProtectedRoute requiredRole="Student"><ProfileView /></ProtectedRoute>} />
           <Route path="/error401" element={<span>Access denied</span>} />
         </Routes>
       </AuthProvider>
@@ -92,6 +102,89 @@ describe("Guest Mode access and isolation", () => {
     expect(selector.value).toBe("Student");
   });
 
+  it("switches cleanly from Student Profile -> Teacher -> Guidance/Admin -> Student without hitting unauthorized screens", async () => {
+    setGuestState("Student");
+    installGuestApiAdapter();
+    const visitedPaths = [];
+    render(<GuestApp initialEntry="/pupil/profile" onPathChange={(pathname) => visitedPaths.push(pathname)} />);
+    expect(await screen.findByText(/Riley Quinn Example/)).toBeTruthy();
+
+    const selector = screen.getByRole("combobox", { name: "Switch guest role" });
+    fireEvent.change(selector, { target: { value: "Teacher" } });
+    expect((await screen.findByTestId("route-content")).textContent).toContain("Teacher Dashboard");
+    expect(screen.queryByText("Access denied")).toBeNull();
+
+    fireEvent.change(selector, { target: { value: "Admin" } });
+    expect((await screen.findByTestId("route-content")).textContent).toContain("Guidance Dashboard");
+    expect(screen.queryByText("Access denied")).toBeNull();
+
+    fireEvent.change(selector, { target: { value: "Student" } });
+    expect((await screen.findByTestId("route-content")).textContent).toContain("Student Dashboard");
+    expect(screen.queryByText("Access denied")).toBeNull();
+
+    expect(visitedPaths).not.toContain("/error401");
+    expect(visitedPaths).not.toContain("/unauthorized");
+  });
+
+  it("blocks direct manual navigation to a disallowed role URL when not switching via the banner", async () => {
+    setGuestState("Student");
+    render(<GuestApp initialEntry="/guidance" />);
+    expect(await screen.findByText("Access denied")).toBeTruthy();
+    expect(screen.queryByTestId("route-content")).toBeNull();
+  });
+
+  it("renders GuestBanner fixed at the top with --guest-banner-height and shows a non-blocking read-only toast away from bottom-left", async () => {
+    setGuestState("Admin");
+    render(<GuestApp initialEntry="/guidance" />);
+    const banner = (await screen.findByText(/Guest Mode \(Read-Only\)/)).closest(".guest-mode-banner");
+    expect(banner).toBeTruthy();
+    expect(banner.className).toContain("fixed");
+    expect(banner.className).toContain("top-0");
+    await waitFor(() => {
+      expect(document.documentElement.style.getPropertyValue("--guest-banner-height")).toBe("44px");
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("guest-read-only"));
+    });
+    const toast = await screen.findByRole("status");
+    expect(toast.textContent).toContain("Guest Mode is read-only");
+    expect(toast.className).toContain("pointer-events-none");
+    expect(toast.className).toContain("right-6");
+    expect(toast.className).toContain("top-[calc(var(--guest-banner-height,0px)+1rem)]");
+    expect(toast.className).not.toContain("bottom-");
+    expect(toast.className).not.toContain("left-");
+    const dismissButton = screen.getByRole("button", { name: "Dismiss notification" });
+    expect(dismissButton.className).toContain("pointer-events-auto");
+  });
+
+  it("displays the full set of Guidance/Admin links in the Guest Mode sidebar", async () => {
+    setGuestState("Admin");
+    render(
+      <MemoryRouter initialEntries={["/guidance"]}>
+        <AuthProvider>
+          <Sidebar />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    const expectedLabels = [
+      "Dashboard",
+      "Student Records",
+      "Student Cases",
+      "Users",
+      "Request Slips",
+      "Referral Forms",
+      "Back Up and Restore",
+      "Wellness Assessment",
+      "Content Manager",
+      "Audit Log",
+      "Offenses List",
+    ];
+    for (const label of expectedLabels) {
+      expect(await screen.findByText(label)).toBeTruthy();
+    }
+  });
+
   it("enforces role boundaries for guest users", () => {
     render(
       <AuthContext.Provider value={{ authData: { isGuest: true, isAuthenticated: true, role: "Student" } }}>
@@ -126,6 +219,10 @@ describe("Guest Mode network boundary", () => {
     window.addEventListener("guest-read-only", readOnlyNotice);
     const profile = renderGuest(ProfileView, "Student");
     expect(await screen.findByText(/Riley Quinn Example/)).toBeTruthy();
+    expect(screen.getByText("Non-binary")).toBeTruthy();
+    expect(screen.getByText("123 Fictional Maple Lane, Sample City")).toBeTruthy();
+    expect(screen.getAllByText("Jordan Example").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("jordan.guardian@example.edu")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(readOnlyNotice).toHaveBeenCalledTimes(1);
     profile.unmount();

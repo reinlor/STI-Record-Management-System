@@ -24,6 +24,17 @@ export function clearGuestState() {
   sessionStorage.removeItem(STORAGE_KEY);
 }
 
+export const GUEST_ADMIN_ACCESS = {
+  studentRecords: { canView: true, canEdit: true },
+  studentCases: { canView: true, canEdit: true },
+  userManagement: true,
+  requestSlip: true,
+  referralForm: true,
+  backupRestore: true,
+  wellness: true,
+  contentManagement: true,
+};
+
 export function resolveGuestUser(role) {
   const displayName = role === "Admin" ? "Casey Sample (Guest)" : role === "Teacher" ? "Taylor Example (Guest)" : "Riley Demo (Guest)";
   return {
@@ -34,5 +45,6 @@ export function resolveGuestUser(role) {
     isFirstLogin: false,
     employeeID: "EMP-DEMO-001",
     sid: "STU-DEMO-001",
+    ...(role === "Admin" ? { access: GUEST_ADMIN_ACCESS } : {}),
   };
 }

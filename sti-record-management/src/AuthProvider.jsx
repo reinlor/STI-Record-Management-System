@@ -3,12 +3,16 @@ import { signOut, onAuthStateChanged, onIdTokenChanged, browserLocalPersistence,
 import { auth, initializeFirebase } from "./firebaseClient";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { clearGuestState, readGuestState, resolveGuestUser, setGuestState } from "./demo/guestState";
 import { installGuestApiAdapter, removeGuestApiAdapter } from "./demo/guestApiAdapter";
 import GuestBanner from "./component/GuestBanner.jsx";
 
 export const AuthContext = createContext(null);
 const SESSION_TIMEOUT = 100 * 60 * 1000;
+const READ_ONLY_TOAST_MESSAGE = "Guest Mode is read-only — changes aren't saved.";
+const TOAST_AUTO_DISMISS_MS = 2800;
+const READ_ONLY_DEDUPE_MS = 1000;
 
 const EMPTY_AUTH_STATE = {
   user: null,
@@ -31,12 +35,53 @@ const AuthProvider = ({ children }) => {
   const [toast, setToast] = useState({ show: false, message: "", type: "", notif: null });
   const [showTimeoutModal, setShowTimeoutModal] = useState(false);
   const activityTimer = useRef(null);
+  const toastRef = useRef({ show: false, message: "", type: "", notif: null });
+  const toastTimerRef = useRef(null);
+  const lastReadOnlyToastRef = useRef(0);
   const requestIdRef = useRef(0);
   const loginSeqRef = useRef(0);
   const inFlightProfileRef = useRef(null);
   const authenticatedUidRef = useRef(null);
   const activeRef = useRef(true);
   const navigate = useNavigate();
+  const location = useLocation();
+  const [guestTransitionTarget, setGuestTransitionTarget] = useState(null);
+  const [guestBannerHeight, setGuestBannerHeight] = useState(0);
+  useEffect(() => {
+    if (guestTransitionTarget && location.pathname === guestTransitionTarget) setGuestTransitionTarget(null);
+  }, [guestTransitionTarget, location.pathname]);
+  useEffect(() => {
+    if (!authData.isGuest) {
+      setGuestBannerHeight(0);
+      document.documentElement.style.setProperty("--guest-banner-height", "0px");
+      return undefined;
+    }
+    const banner = document.querySelector(".guest-mode-banner");
+    const measure = () => {
+      if (!banner) return 44;
+      const height = banner.getBoundingClientRect().height || banner.offsetHeight;
+      return height > 0 ? height : 44;
+    };
+    const update = () => {
+      const nextHeight = measure();
+      setGuestBannerHeight(nextHeight);
+      document.documentElement.style.setProperty("--guest-banner-height", `${nextHeight}px`);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined" || !banner) {
+      window.addEventListener("resize", update);
+      return () => {
+        window.removeEventListener("resize", update);
+        document.documentElement.style.setProperty("--guest-banner-height", "0px");
+      };
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(banner);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.setProperty("--guest-banner-height", "0px");
+    };
+  }, [authData.isGuest]);
 
   const enterGuestMode = useCallback((role) => {
     setGuestState(role);
@@ -44,10 +89,12 @@ const AuthProvider = ({ children }) => {
     const user = resolveGuestUser(role);
     setAuthData({ user, role, uid: user.uid, displayName: user.displayName, isAuthenticated: true, isGuest: true, loading: false, error: null });
   }, []);
-  const switchGuestRole = useCallback((role) => {
+  const switchGuestRole = useCallback((role, target) => {
     if (!readGuestState().enabled) return;
+    setGuestTransitionTarget(target);
     enterGuestMode(role);
-  }, [enterGuestMode]);
+    navigate(target, { replace: true });
+  }, [enterGuestMode, navigate]);
   const exitGuestMode = useCallback(async () => {
     clearGuestState();
     removeGuestApiAdapter();
@@ -57,8 +104,32 @@ const AuthProvider = ({ children }) => {
     navigate("/login", { replace: true });
   }, [navigate]);
 
+  const dismissToast = useCallback(() => {
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = null;
+    lastReadOnlyToastRef.current = 0;
+    const cleared = { show: false, message: "", type: "", notif: null };
+    toastRef.current = cleared;
+    setToast(cleared);
+  }, []);
+
   useEffect(() => {
-    const onReadOnly = () => setToast({ show: true, message: "Guest Mode is read-only — changes aren't saved.", type: "", notif: null });
+    toastRef.current = toast;
+  }, [toast]);
+
+  useEffect(() => {
+    const onReadOnly = () => {
+      const now = Date.now();
+      const current = toastRef.current;
+      if (current.show && !current.notif && current.message === READ_ONLY_TOAST_MESSAGE) {
+        return;
+      }
+      if (now - lastReadOnlyToastRef.current < READ_ONLY_DEDUPE_MS) {
+        return;
+      }
+      lastReadOnlyToastRef.current = now;
+      setToast({ show: true, message: READ_ONLY_TOAST_MESSAGE, type: "", notif: null });
+    };
     window.addEventListener("guest-read-only", onReadOnly);
     return () => window.removeEventListener("guest-read-only", onReadOnly);
   }, []);
@@ -347,12 +418,23 @@ const AuthProvider = ({ children }) => {
     else if (toast.type === "request") navigate("/guidance/request-slip");
     else if (toast.type === "cases") navigate("/guidance/student-cases");
     else if (toast.type === "records") navigate("/guidance/student-records");
-    setToast({ show: false, message: "", type: "", notif: null });
+    dismissToast();
   };
 
+  useEffect(() => {
+    if (!toast.show) return undefined;
+    toastTimerRef.current = setTimeout(() => {
+      setToast({ show: false, message: "", type: "", notif: null });
+    }, TOAST_AUTO_DISMISS_MS);
+    return () => {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    };
+  }, [toast.show, toast.message]);
+
   return (
-    <AuthContext.Provider value={{ authData, login, logout, refreshUserProfile, clearAuthError, isGuest: !!authData.isGuest, enterGuestMode, switchGuestRole, exitGuestMode }}>
-      {children}
+    <AuthContext.Provider value={{ authData, login, logout, refreshUserProfile, clearAuthError, isGuest: !!authData.isGuest, enterGuestMode, switchGuestRole, guestTransitionTarget, exitGuestMode }}>
+      <div style={{ "--guest-banner-height": `${guestBannerHeight}px` }}>{children}</div>
       {authData.isGuest && <GuestBanner />}
 
       {/* Timeout Modal */}
@@ -378,11 +460,30 @@ const AuthProvider = ({ children }) => {
       {/* Toast Notification */}
       {toast.show && (
         <div
-          onClick={handleToastClick}
-          className="fixed bottom-6 left-6 bg-[#0B5793] hover:bg-[#0c6fbf] transition text-white px-5 py-3 rounded-2xl shadow-lg flex items-center gap-3 animate-slideUp z-[9999] cursor-pointer"
+          role="status"
+          aria-live="polite"
+          className="fixed top-[calc(var(--guest-banner-height,0px)+1rem)] right-6 pointer-events-none bg-[#0B5793] text-white px-5 py-3 rounded-2xl shadow-lg flex items-center gap-3 animate-slideUp z-[9999] max-w-[calc(100vw-3rem)]"
         >
-          <span className="text-lg">🔔</span>
-          <p className="text-sm font-medium">{toast.message}</p>
+          <span className="text-lg" aria-hidden="true">🔔</span>
+          {toast.notif ? (
+            <button
+              type="button"
+              onClick={handleToastClick}
+              className="pointer-events-auto text-sm font-medium text-left cursor-pointer hover:underline"
+            >
+              {toast.message}
+            </button>
+          ) : (
+            <p className="text-sm font-medium">{toast.message}</p>
+          )}
+          <button
+            type="button"
+            onClick={dismissToast}
+            aria-label="Dismiss notification"
+            className="pointer-events-auto ml-1 rounded-full px-1.5 py-0.5 text-sm leading-none text-white/80 hover:bg-white/20 hover:text-white cursor-pointer"
+          >
+            ×
+          </button>
         </div>
       )}
     </AuthContext.Provider>

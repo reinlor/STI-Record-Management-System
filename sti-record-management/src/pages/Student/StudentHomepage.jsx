@@ -67,7 +67,7 @@ export default function StudentHomepage() {
   return (
     <div className="min-h-screen w-full bg-gray-100 bg-[url('/grid.svg')] bg-repeat">
       {/* Sticky TopBar */}
-      <div className="sticky top-0 z-50 bg-[#0B5793]">
+      <div className="sticky top-[var(--guest-banner-height,0px)] z-50 bg-[#0B5793]">
         <StudentTopBar
           selected={selected}
           setSelected={setSelected}

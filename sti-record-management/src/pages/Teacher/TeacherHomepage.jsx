@@ -110,7 +110,7 @@ export default function TeacherHomepage() {
   };
 
   return (
-    <div className="relative min-h-screen text-black bg-white bg-[url('/grid.svg')] bg-repeat">      <div className="sticky top-0 z-50">
+    <div className="relative min-h-screen text-black bg-white bg-[url('/grid.svg')] bg-repeat">      <div className="sticky top-[var(--guest-banner-height,0px)] z-50">
         <TeacherTopbar
           selected={selected}
           setSelected={setSelected}
