@@ -617,6 +617,7 @@ function RequestSlip() {
         name: slip.name,
         recordType: slipType,
         status,
+        ...(slipType === "Incident Report" ? { reportId: slip._id || slip.id } : {}),
       };
 
       await axios.post("/email/send", emailData);
