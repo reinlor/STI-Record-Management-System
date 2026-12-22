@@ -23,12 +23,12 @@ test("backup lock skips active runs, recovers expired leases, streams compatible
     async runTransaction(fn) { const tx = { get: async () => ({ exists: Boolean(state.lock), data: () => state.lock }), set: (ref, value) => { if (ref.path === lockRef.path) state.lock = value; else state.scheduleWrites++; }, delete: (ref) => { if (ref.path === lockRef.path) state.lock = null; } }; return fn(tx); },
     async listCollections() { return state.collections.map((c) => { let called = false; return { id: c.id, orderBy() { return this; }, limit() { return this; }, startAfter() { return this; }, async get() { if (called) return { empty: true, docs: [] }; called = true; return { empty: !c.docs.length, docs: c.docs.map((d) => ({ id: d.id, data: () => d.data })) }; } }; }); },
   };
-  const tmpRoot = path.join(__dirname, "..", "tmp");
+  const tmpRoot = path.join(__dirname, "..", "..", "tmp");
   const beforeFiles = new Set(fs.readdirSync(tmpRoot));
   const drive = { files: { async create({ media }) { const chunks = []; await new Promise((resolve, reject) => media.body.on("data", (chunk) => chunks.push(chunk)).on("end", resolve).on("error", reject)); state.json = JSON.parse(Buffer.concat(chunks).toString("utf8")); if (state.failUpload) throw Error("upload failure"); return { data: { id: "drive-id", name: path.basename(media.body.path), webViewLink: "link" } }; } } };
   const admin = { firestore: Object.assign(() => db, { FieldValue: { serverTimestamp: () => "now" } }) };
   class OAuth2 { setCredentials() {} }
-  const controller = loadMocked({ entry: "../firestore/backup/controller/backupController", "firebase-admin": admin, googleapis: { google: { auth: { OAuth2 }, drive: () => drive } } });
+  const controller = loadMocked({ entry: "../../firestore/backup/controller/backupController", "firebase-admin": admin, googleapis: { google: { auth: { OAuth2 }, drive: () => drive } } });
   state.lock = { ownerId: "held", status: "in-progress", leaseUntil: new Date(Date.now() + 60000).toISOString() };
   const nextBackup = new Date("2030-01-01T00:00:00Z");
   assert.equal((await controller.runBackup({ nextBackup })).skipped, true);
@@ -39,7 +39,10 @@ test("backup lock skips active runs, recovers expired leases, streams compatible
   assert.equal(state.lock, null);
   assert.equal(state.scheduleWrites, 1);
   state.failUpload = true;
-  assert.equal((await controller.runBackup({ nextBackup })).success, false);
+  const oldLog = console.log; const oldError = console.error;
+  console.log = () => {}; console.error = () => {};
+  try { assert.equal((await controller.runBackup({ nextBackup })).success, false); }
+  finally { console.log = oldLog; console.error = oldError; }
   assert.equal(state.lock, null);
   assert.equal(state.scheduleWrites, 2);
   assert.deepEqual(fs.readdirSync(tmpRoot).filter((name) => !beforeFiles.has(name)), []);
@@ -54,7 +57,7 @@ test("cleanup paginates over 500 docs, caps commits at 400, counts failures, and
   });
   const db = { collection: (name) => collection(name === "absentSlips" ? documents : []), batch() { const updates = []; return { update(ref) { updates.push(ref); }, async commit() { state.batchSizes.push(updates.length); if (state.failFirst) { state.failFirst = false; throw Error("simulated batch failure"); } updates.forEach((doc) => { doc.status = "Inactive"; }); } }; } };
   const callbacks = [];
-  const serverPath = path.resolve(__dirname, "../server.js");
+  const serverPath = path.resolve(__dirname, "../../server.js");
   const original = Module._load;
   Module._load = function (request, parent, isMain) {
     if (request === "node-cron") return { schedule: (_expression, callback) => callbacks.push(callback) };
@@ -77,7 +80,7 @@ test("user create/read/update/delete uses canonical uid from either route param"
   const users = { doc(uid) { return { get: async () => ({ exists: docs.has(uid), id: uid, data: () => docs.get(uid) }), set: async (data, options) => docs.set(uid, options?.merge ? { ...docs.get(uid), ...data } : data), delete: async () => docs.delete(uid) }; } };
   const admin = { auth: () => ({ createUser: async (data) => { authUsers.push(data.uid); return { uid: data.uid }; }, updateUser: async (uid) => authUsers.push(uid), deleteUser: async (uid) => deleted.push(uid) }) };
   const firestore = Object.assign(() => ({ collection: () => ({ doc: () => ({ set: async () => {} }), add: async () => {} }) }), { FieldValue: { serverTimestamp: () => null } });
-  const modulePath = path.resolve(__dirname, "../firestore/main/controller/userController.js");
+  const modulePath = path.resolve(__dirname, "../../firestore/main/controller/userController.js");
   const original = Module._load;
   Module._load = function (request, parent, isMain) {
     if (request === "../models/userModel.js") return { getUserCollection: () => users };

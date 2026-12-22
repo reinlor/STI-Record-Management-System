@@ -1,8 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPasswordResetHandler, genericResponse } = require("../modules/email/passwordReset");
-const { requireRole } = require("../middleware/rbac");
-const { isOwner, canAssignRole, pickEditableUserFields } = require("../middleware/securityPolicy");
+const { createPasswordResetHandler, genericResponse } = require("../../modules/email/passwordReset");
+const { requireRole } = require("../../middleware/rbac");
+const { isOwner, canAssignRole, pickEditableUserFields } = require("../../middleware/securityPolicy");
 
 function responseRecorder() {
   return {

@@ -5,11 +5,11 @@ const os = require("node:os");
 const path = require("node:path");
 const express = require("express");
 const multer = require("multer");
-const { makeSecureUpload } = require("../middleware/secureUpload");
-const { createGetSummary } = require("../modules/summary-generation/SummaryController");
-const { createSendEmail } = require("../modules/email/emailController");
-const { createPasswordResetHandler, genericResponse } = require("../modules/email/passwordReset");
-const { createSubmitSurvey } = require("../firestore/main/controller/surveyResponseController");
+const { makeSecureUpload } = require("../../middleware/secureUpload");
+const { createGetSummary } = require("../../modules/summary-generation/SummaryController");
+const { createSendEmail } = require("../../modules/email/emailController");
+const { createPasswordResetHandler, genericResponse } = require("../../modules/email/passwordReset");
+const { createSubmitSurvey } = require("../../firestore/main/controller/surveyResponseController");
 
 function recorder() {
   return { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
