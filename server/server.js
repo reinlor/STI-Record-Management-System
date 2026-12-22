@@ -48,15 +48,8 @@ cron.schedule("* * * * *", async () => {
     if (!schedule || schedule === "none" || (nextBackup && now < new Date(nextBackup))) return;
 
     const { runBackup } = require("./firestore/backup/controller/backupController");
-    const result = await runBackup();
-    if (!result.success) return console.error("Scheduled backup failed:", result.error);
-
-    const next = scheduleNextBackup(schedule, now);
-    if (next) {
-      await withFirestoreRetry((db) =>
-        db.collection("backupSettings").doc("schedule").update({ nextBackup: next.toISOString() })
-      );
-    }
+    const result = await runBackup({ schedule, nextBackup: scheduleNextBackup(schedule, now) });
+    if (!result.success) console.error("Scheduled backup failed:", result.error);
   } catch (error) {
     console.error("Scheduled backup error:", error.message);
   }
@@ -68,27 +61,33 @@ cron.schedule("0 0 * * *", async () => {
     const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
     await withFirestoreRetry(async (db) => {
+      const summary = { processed: 0, failed: 0 };
       for (const collectionName of ["absentSlips", "incidentReport"]) {
-        const snapshot = await db.collection(collectionName)
-          .where("status", "==", "Pending")
-          .get();
-        const batch = db.batch();
-        let updatedCount = 0;
-
-        snapshot.forEach((document) => {
-          const value = document.data().timeCreated;
-          const createdAt = value?.toDate?.() || new Date(value?._seconds * 1000 || value);
-          if (!Number.isNaN(createdAt.getTime()) && createdAt <= cutoff) {
-            batch.update(document.ref, {
-              status: "Inactive",
-              processedDate: Timestamp.fromDate(new Date()),
-            });
-            updatedCount += 1;
+        const collection = db.collection(collectionName);
+        let cursor = null;
+        while (true) {
+          let query = collection.where("status", "==", "Pending").orderBy("__name__").limit(400);
+          if (cursor) query = query.startAfter(cursor);
+          const snapshot = await query.get();
+          if (snapshot.empty) break;
+          cursor = snapshot.docs[snapshot.docs.length - 1];
+          let batch = db.batch();
+          let count = 0;
+          for (const document of snapshot.docs) {
+            const value = document.data().timeCreated;
+            const createdAt = value?.toDate?.() || new Date(value?._seconds * 1000 || value);
+            if (!Number.isNaN(createdAt.getTime()) && createdAt <= cutoff) {
+              batch.update(document.ref, { status: "Inactive", processedDate: Timestamp.fromDate(new Date()) });
+              count++;
+            }
           }
-        });
-
-        if (updatedCount) await batch.commit();
+          if (count) {
+            try { await batch.commit(); summary.processed += count; }
+            catch (error) { summary.failed += count; console.error(`Cleanup batch failed (${collectionName}):`, error.message); }
+          }
+        }
       }
+      console.log("Pending slip cleanup summary:", summary);
     });
   } catch (error) {
     console.error("Pending slip cleanup error:", error.message);

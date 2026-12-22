@@ -1,0 +1,98 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+
+function loadMocked(requests) {
+  const original = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (requests[request]) return requests[request];
+    return original.call(this, request, parent, isMain);
+  };
+  try { return require(requests.entry); }
+  finally { Module._load = original; }
+}
+
+test("backup lock skips active runs, recovers expired leases, streams compatible JSON, and cleans files", async () => {
+  const state = { lock: null, scheduleWrites: 0, collections: [{ id: "things", docs: [{ id: "x", data: { n: 1 } }] }, { id: "backupSettings", docs: [{ id: "lock", data: { ownerId: "secret" } }] }], failUpload: false };
+  const lockRef = { path: "backupSettings/lock" };
+  const scheduleRef = { path: "backupSettings/schedule" };
+  const db = {
+    collection(name) { return { doc(id) { const ref = { path: `${name}/${id}` }; if (ref.path === lockRef.path) Object.assign(ref, lockRef); if (ref.path === scheduleRef.path) Object.assign(ref, scheduleRef); return { ...ref, get: async () => ({ exists: Boolean(state.lock), data: () => state.lock }), set: async () => {}, update: async () => {} }; }, where() { return this; }, async get() { return { empty: true, forEach() {} }; }, add: async () => ({ id: "log" }) }; },
+    async runTransaction(fn) { const tx = { get: async () => ({ exists: Boolean(state.lock), data: () => state.lock }), set: (ref, value) => { if (ref.path === lockRef.path) state.lock = value; else state.scheduleWrites++; }, delete: (ref) => { if (ref.path === lockRef.path) state.lock = null; } }; return fn(tx); },
+    async listCollections() { return state.collections.map((c) => { let called = false; return { id: c.id, orderBy() { return this; }, limit() { return this; }, startAfter() { return this; }, async get() { if (called) return { empty: true, docs: [] }; called = true; return { empty: !c.docs.length, docs: c.docs.map((d) => ({ id: d.id, data: () => d.data })) }; } }; }); },
+  };
+  const tmpRoot = path.join(__dirname, "..", "tmp");
+  const beforeFiles = new Set(fs.readdirSync(tmpRoot));
+  const drive = { files: { async create({ media }) { const chunks = []; await new Promise((resolve, reject) => media.body.on("data", (chunk) => chunks.push(chunk)).on("end", resolve).on("error", reject)); state.json = JSON.parse(Buffer.concat(chunks).toString("utf8")); if (state.failUpload) throw Error("upload failure"); return { data: { id: "drive-id", name: path.basename(media.body.path), webViewLink: "link" } }; } } };
+  const admin = { firestore: Object.assign(() => db, { FieldValue: { serverTimestamp: () => "now" } }) };
+  class OAuth2 { setCredentials() {} }
+  const controller = loadMocked({ entry: "../firestore/backup/controller/backupController", "firebase-admin": admin, googleapis: { google: { auth: { OAuth2 }, drive: () => drive } } });
+  state.lock = { ownerId: "held", status: "in-progress", leaseUntil: new Date(Date.now() + 60000).toISOString() };
+  const nextBackup = new Date("2030-01-01T00:00:00Z");
+  assert.equal((await controller.runBackup({ nextBackup })).skipped, true);
+  assert.equal(state.scheduleWrites, 0);
+  state.lock.leaseUntil = new Date(0).toISOString();
+  assert.equal((await controller.runBackup({ nextBackup })).success, true);
+  assert.deepEqual(state.json, { things: [{ id: "x", data: { n: 1 } }] });
+  assert.equal(state.lock, null);
+  assert.equal(state.scheduleWrites, 1);
+  state.failUpload = true;
+  assert.equal((await controller.runBackup({ nextBackup })).success, false);
+  assert.equal(state.lock, null);
+  assert.equal(state.scheduleWrites, 2);
+  assert.deepEqual(fs.readdirSync(tmpRoot).filter((name) => !beforeFiles.has(name)), []);
+});
+
+test("cleanup paginates over 500 docs, caps commits at 400, counts failures, and continues", async () => {
+  const documents = Array.from({ length: 650 }, (_, i) => ({ id: String(i).padStart(4, "0"), status: "Pending", timeCreated: new Date(0) }));
+  const state = { pages: 0, batchSizes: [], failFirst: true };
+  const collection = (collectionDocs) => ({
+    where() { return this; }, orderBy() { return this; }, limit(n) { this.pageSize = n; return this; }, startAfter(cursor) { this.cursor = cursor.id; return this; },
+    async get() { state.pages++; const pending = collectionDocs.filter((d) => d.status === "Pending" && (!this.cursor || d.id > this.cursor)); const page = pending.slice(0, this.pageSize); return { empty: !page.length, docs: page.map((d) => ({ id: d.id, ref: d, data: () => d })) }; },
+  });
+  const db = { collection: (name) => collection(name === "absentSlips" ? documents : []), batch() { const updates = []; return { update(ref) { updates.push(ref); }, async commit() { state.batchSizes.push(updates.length); if (state.failFirst) { state.failFirst = false; throw Error("simulated batch failure"); } updates.forEach((doc) => { doc.status = "Inactive"; }); } }; } };
+  const callbacks = [];
+  const serverPath = path.resolve(__dirname, "../server.js");
+  const original = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "node-cron") return { schedule: (_expression, callback) => callbacks.push(callback) };
+    if (request === "./firebase") return { admin: { firestore: { Timestamp: { fromDate: (date) => date } } } };
+    if (request === "./index") return { listen: () => ({ close() {} }) };
+    if (request === "./middleware/firestore") return { withFirestoreRetry: (fn) => fn(db) };
+    return original.call(this, request, parent, isMain);
+  };
+  try { delete require.cache[serverPath]; require(serverPath); } finally { Module._load = original; }
+  const oldLog = console.log; const oldError = console.error; console.log = () => {}; console.error = () => {};
+  try { await callbacks[1](); } finally { console.log = oldLog; console.error = oldError; }
+  assert.equal(state.pages, 4);
+  assert.deepEqual(state.batchSizes, [400, 250]);
+  assert.ok(state.batchSizes.every((size) => size <= 400));
+  assert.equal(documents.filter((d) => d.status === "Inactive").length, 250);
+});
+
+test("user create/read/update/delete uses canonical uid from either route param", async () => {
+  const docs = new Map(); const deleted = []; const authUsers = [];
+  const users = { doc(uid) { return { get: async () => ({ exists: docs.has(uid), id: uid, data: () => docs.get(uid) }), set: async (data, options) => docs.set(uid, options?.merge ? { ...docs.get(uid), ...data } : data), delete: async () => docs.delete(uid) }; } };
+  const admin = { auth: () => ({ createUser: async (data) => { authUsers.push(data.uid); return { uid: data.uid }; }, updateUser: async (uid) => authUsers.push(uid), deleteUser: async (uid) => deleted.push(uid) }) };
+  const firestore = Object.assign(() => ({ collection: () => ({ doc: () => ({ set: async () => {} }), add: async () => {} }) }), { FieldValue: { serverTimestamp: () => null } });
+  const modulePath = path.resolve(__dirname, "../firestore/main/controller/userController.js");
+  const original = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "../models/userModel.js") return { getUserCollection: () => users };
+    if (request === "../../../firebase") return { admin };
+    if (request === "firebase-admin") return { firestore };
+    if (request === "../../../modules/email/emailController") return { sendPasswordResetEmail: async () => {} };
+    return original.call(this, request, parent, isMain);
+  };
+  let controller;
+  try { delete require.cache[modulePath]; controller = require(modulePath); } finally { Module._load = original; }
+  const response = () => ({ statusCode: 200, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; }, send(value) { this.body = value; return this; } });
+  const req = { body: { uid: "canonical-uid", email: "a@b.com", password: "secret", displayName: "A", role: "Teacher" }, user: { uid: "admin", role: "Super Admin" }, params: {} };
+  let res = response(); await controller.addUser(req, res); assert.equal(res.statusCode, 201);
+  for (const params of [{ id: "canonical-uid" }, { uid: "canonical-uid" }]) { res = response(); await controller.getUserByID({ params }, res); assert.equal(res.body.uid, "canonical-uid"); }
+  res = response(); await controller.updateUser({ ...req, params: { uid: "canonical-uid" }, body: { displayName: "Updated" } }, res); assert.equal(res.statusCode, 200);
+  res = response(); await controller.deleteUser({ params: { id: "canonical-uid" } }, res); assert.equal(res.statusCode, 200);
+  assert.deepEqual(deleted, ["canonical-uid"]); assert.deepEqual(authUsers, ["canonical-uid", "canonical-uid"]);
+});

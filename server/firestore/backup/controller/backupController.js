@@ -13,6 +13,8 @@ const {
 
 const TOKEN_PATH = path.join(__dirname, "tokens.json");
 const TMP_DIR = path.join(__dirname, "../../../tmp");
+const LOCK_REF = db.collection("backupSettings").doc("lock");
+const LEASE_MS = 60 * 60 * 1000;
 
 if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR, { recursive: true });
 
@@ -64,27 +66,54 @@ exports.oauth2callback = async (req, res) => {
     }
 };
 
-exports.runBackup = async () => {
+exports.runBackup = async (scheduleInfo = null) => {
+    const ownerId = require("crypto").randomUUID();
+    const now = Date.now();
+    const acquired = await db.runTransaction(async (tx) => {
+        const lock = await tx.get(LOCK_REF);
+        if (lock.exists && lock.data().status === "in-progress" && new Date(lock.data().leaseUntil).getTime() > now) return false;
+        tx.set(LOCK_REF, { status: "in-progress", ownerId, startedAt: new Date(now).toISOString(), leaseUntil: new Date(now + LEASE_MS).toISOString() });
+        return true;
+    });
+    if (!acquired) return { success: false, skipped: true, error: "Backup already in progress" };
+    let tempPath;
     try {
         console.log("🟢 Starting Google Drive backup...");
 
         const collections = await db.listCollections();
-        const backupData = {};
-
-        for (const collection of collections) {
-            const snapshot = await collection.get();
-            backupData[collection.id] = snapshot.docs.map((doc) => ({
-                id: doc.id,
-                data: doc.data(),
-            }));
-        }
-
         const now = new Date();
         const safeIso = now.toISOString().replace(/[:]/g, "-");
         const fileName = `backup-${safeIso}.json`;
-        const tempPath = path.join(TMP_DIR, fileName);
-
-        fs.writeFileSync(tempPath, JSON.stringify(backupData, null, 2), "utf8");
+        tempPath = path.join(TMP_DIR, `${fileName}.${ownerId}.partial`);
+        const output = fs.createWriteStream(tempPath, { encoding: "utf8" });
+        const write = (chunk) => new Promise((resolve, reject) => {
+            if (output.write(chunk)) resolve(); else { output.once("drain", resolve); output.once("error", reject); }
+        });
+        await write("{");
+        let collectionCount = 0;
+        for (const collection of collections) {
+            if (collection.id === "backupSettings") continue;
+            await write(`${collectionCount++ ? "," : ""}${JSON.stringify(collection.id)}:[`);
+            let cursor = null;
+            let first = true;
+            while (true) {
+                let query = collection.orderBy("__name__").limit(400);
+                if (cursor) query = query.startAfter(cursor);
+                const snapshot = await query.get();
+                if (snapshot.empty) break;
+                cursor = snapshot.docs[snapshot.docs.length - 1];
+                for (const doc of snapshot.docs) {
+                    await write(`${first ? "" : ","}${JSON.stringify({ id: doc.id, data: doc.data() })}`);
+                    first = false;
+                }
+            }
+            await write("]");
+        }
+        await write("}");
+        await new Promise((resolve, reject) => output.end(resolve).on("error", reject));
+        const finalPath = path.join(TMP_DIR, fileName);
+        fs.renameSync(tempPath, finalPath);
+        tempPath = finalPath;
 
         const fileMetadata = {
             name: fileName,
@@ -101,7 +130,7 @@ exports.runBackup = async () => {
             fields: "id, name, webViewLink",
         });
 
-        fs.unlinkSync(tempPath);
+        fs.unlinkSync(tempPath); tempPath = null;
 
         const existingActive = await db.collection("backups").where("status", "==", "active").get();
         if (!existingActive.empty) {
@@ -137,6 +166,15 @@ exports.runBackup = async () => {
             error: error.message,
         });
         return { success: false, error: error.message };
+    } finally {
+        if (tempPath && fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+        await db.runTransaction(async (tx) => {
+            const lock = await tx.get(LOCK_REF);
+            if (lock.exists && lock.data().ownerId === ownerId) {
+                tx.delete(LOCK_REF);
+                if (scheduleInfo?.nextBackup) tx.set(db.collection("backupSettings").doc("schedule"), { nextBackup: scheduleInfo.nextBackup.toISOString() }, { merge: true });
+            }
+        });
     }
 };
 

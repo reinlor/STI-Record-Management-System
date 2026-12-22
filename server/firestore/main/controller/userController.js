@@ -35,7 +35,7 @@ const getUsers = async (req, res) => {
 // Controller function for retrieving teacher data by ID
 const getUserByID = async (req, res) => {
   try {
-    const { id } = req.params;
+    const id = req.params.uid || req.params.id;
     const userRef = getUserCollection().doc(id);
     const doc = await userRef.get();
 
@@ -156,7 +156,7 @@ const updateUser = async (req, res) => {
 // Controller Function to delete user
 const deleteUser = async (req, res) => {
   try {
-    const { id } = req.params;
+    const id = req.params.uid || req.params.id;
     const userDocRef = getUserCollection().doc(id);
     const userDoc = await userDocRef.get();
 
@@ -164,14 +164,14 @@ const deleteUser = async (req, res) => {
       return res.status(404).send({ error: "User not found" });
     }
 
-    const { _id } = userDoc.data();
+    const { uid } = userDoc.data();
 
-    if (!_id) {
+    if (!uid) {
       return res.status(400).send({ error: "UID missing in user document" });
     }
 
     try {
-      await admin.auth().deleteUser(_id);
+      await admin.auth().deleteUser(uid);
     } catch (authError) {
       if (authError.code !== "auth/user-not-found") {
         throw authError;
