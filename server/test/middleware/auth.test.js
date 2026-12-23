@@ -63,13 +63,15 @@ test("authentication fails closed with 503 if role lookup throws after token ver
   const auth = loadAuth({ auth: () => fakeAuth({ valid: { uid: "user-1" } }), firestore: () => failingDb });
   const res = response();
   const oldWarn = console.warn; console.warn = () => {};
+  let nextCalled = false;
   try {
-    await auth(request({ headers: { authorization: "Bearer valid" } }), res, () => assert.fail("must not pass when role lookup fails"));
+    await auth(request({ headers: { authorization: "Bearer valid" } }), res, () => { nextCalled = true; });
   } finally {
     console.warn = oldWarn;
   }
   assert.equal(res.statusCode, 503);
   assert.equal(res.body.error, "Unable to verify user permissions");
+  assert.equal(nextCalled, false);
 });
 
 test("role lookups cache for 60 seconds, expire, and still verify every token", async () => {

@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const db = admin.firestore();
+const { getTokenPath } = require("./tokenPath");
 
 const {
   GOOGLE_CLIENT_ID,
@@ -11,7 +12,7 @@ const {
   GOOGLE_REDIRECT_URI,
 } = process.env;
 
-const TOKEN_PATH = path.join(__dirname, "./tokens.json");
+const TOKEN_PATH = getTokenPath();
 const TMP_DIR = path.join(__dirname, "../../../tmp");
 
 const { DEFAULT_MAX_BACKUP_BYTES: DEFAULT_MAX_RESTORE_BYTES, DEFAULT_MAX_BACKUP_DOCS: DEFAULT_MAX_RESTORE_DOCS, getMaxBackupBytes, getMaxBackupDocs } = require("../backupLimits");

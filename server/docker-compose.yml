@@ -12,13 +12,15 @@ services:
         required: false
     environment:
       HOST: "0.0.0.0"
-      ENABLE_CRON: "false"
+      ENABLE_CRON: "${ENABLE_CRON:-false}"
     volumes:
       - server-tmp:/app/tmp
       - server-uploads:/app/uploads
       - server-firestore-uploads:/app/firestore/main/uploads
+      - server-google-tokens:/app/data
 
 volumes:
   server-tmp:
   server-uploads:
   server-firestore-uploads:
+  server-google-tokens:

@@ -11,8 +11,10 @@ function loadAppWithAuthSpy() {
   const originalLoad = Module._load;
   let authCalls = 0;
   Module._load = function (request, parent, isMain) {
-    if (request === "./authentication" && parent?.filename === filename) {
-      return (_req, _res, next) => { authCalls++; next(); };
+    if (parent?.filename === filename) {
+      if (request === "./authentication") return (_req, _res, next) => { authCalls++; next(); };
+      if (request === "./firestore/main/controller/userController") return { resetPassword: (_req, _res, next) => next() };
+      if (request.startsWith("./firestore/") || request.startsWith("./modules/")) return (_req, _res, next) => next();
     }
     return originalLoad.call(this, request, parent, isMain);
   };

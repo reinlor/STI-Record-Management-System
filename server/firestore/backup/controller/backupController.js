@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const db = admin.firestore();
 const { getMaxBackupBytes, getMaxBackupDocs } = require("../backupLimits");
+const { getTokenPath } = require("./tokenPath");
 
 const {
     GOOGLE_CLIENT_ID,
@@ -12,7 +13,7 @@ const {
     GOOGLE_DRIVE_FOLDER_ID,
 } = process.env;
 
-const TOKEN_PATH = path.join(__dirname, "tokens.json");
+const TOKEN_PATH = getTokenPath();
 const TMP_DIR = path.join(__dirname, "../../../tmp");
 const LOCK_REF = db.collection("backupSettings").doc("lock");
 const LEASE_MS = 60 * 60 * 1000;

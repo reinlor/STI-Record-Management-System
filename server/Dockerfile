@@ -7,10 +7,11 @@ RUN npm ci --omit=dev
 
 COPY . .
 
-RUN mkdir -p /app/tmp /app/uploads /app/firestore/main/uploads \
-    && chown -R node:node /app/tmp /app/uploads /app/firestore/main/uploads
+RUN mkdir -p /app/tmp /app/uploads /app/firestore/main/uploads /app/data \
+    && chown -R node:node /app/tmp /app/uploads /app/firestore/main/uploads /app/data
 
 ENV NODE_ENV=production
+ENV GOOGLE_TOKENS_PATH=/app/data/tokens.json
 
 USER node
 

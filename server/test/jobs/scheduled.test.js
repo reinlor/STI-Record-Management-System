@@ -4,6 +4,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
 
+test("Google Drive token path uses configured path and defaults to controller-local file", () => {
+  const { getTokenPath } = require("../../firestore/backup/controller/tokenPath");
+  assert.equal(getTokenPath({ GOOGLE_TOKENS_PATH: "/persistent/tokens.json" }), "/persistent/tokens.json");
+  assert.equal(getTokenPath({}), path.resolve(__dirname, "../../firestore/backup/controller/tokens.json"));
+});
+
 function loadMocked(requests) {
   const original = Module._load;
   Module._load = function (request, parent, isMain) {
@@ -24,6 +30,7 @@ test("backup lock skips active runs, recovers expired leases, streams compatible
     async listCollections() { if (state.replaceLockDuringBackup) { state.replaceLockDuringBackup = false; state.lock = { ownerId: "Run B", status: "in-progress", leaseUntil: new Date(Date.now() + 60000).toISOString() }; state.schedule.updatedAt = "rev2"; } return state.collections.map((c) => { let cursor = null; let pageSize = 400; return { id: c.id, orderBy() { return this; }, limit(size) { pageSize = size; return this; }, startAfter(doc) { cursor = doc.id; return this; }, async get() { const start = cursor ? c.docs.findIndex((doc) => doc.id === cursor) + 1 : 0; const page = c.docs.slice(start, start + pageSize); return { empty: !page.length, docs: page.map((d) => ({ id: d.id, data: () => d.data })) }; } }; }); },
   };
   const tmpRoot = path.join(__dirname, "..", "..", "tmp");
+  fs.mkdirSync(tmpRoot, { recursive: true });
   const beforeFiles = new Set(fs.readdirSync(tmpRoot));
   const drive = { files: { async create({ media }) { state.uploads++; const chunks = []; await new Promise((resolve, reject) => media.body.on("data", (chunk) => chunks.push(chunk)).on("end", resolve).on("error", reject)); state.json = JSON.parse(Buffer.concat(chunks).toString("utf8")); if (state.failUpload) throw Error("upload failure"); return { data: { id: "drive-id", name: path.basename(media.body.path), webViewLink: "link" } }; } } };
   const admin = { firestore: Object.assign(() => db, { FieldValue: { serverTimestamp: () => "now" } }) };
