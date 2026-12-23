@@ -9,6 +9,8 @@ const {
 } = require("../controller/assessmentReportController");
 
 const router = express.Router();
+const { requireGuidanceRole } = require("../../../middleware/rbac");
+router.use(requireGuidanceRole);
 
 router.post("/add", addAssessmentReport);                  // For creating an assessment exam forms
 router.delete("/delete/:id", deleteAssessmentReport);      // For updating an assessment exam forms

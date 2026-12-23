@@ -162,6 +162,12 @@ VITE_API_URL=http://localhost:5000
 
 The Firebase web configuration is returned by the server's `/firebase/config` endpoint. Do not add private Firebase Admin credentials or third-party secret keys to the frontend environment file.
 
+### Background jobs and Google Drive OAuth
+
+Scheduled backups and daily cleanup run only when `ENABLE_CRON=true` is set on the server process responsible for those jobs. This is an explicit opt-in and defaults to disabled; saving a backup schedule alone does not enable cron jobs. For Docker Compose, set `ENABLE_CRON=true` in the environment before starting the service. During migration, set it only on the intended job-running process to avoid duplicate jobs.
+
+For container deployments, Google Drive OAuth tokens are stored at `/app/data/tokens.json` through `GOOGLE_TOKENS_PATH`. Keep `/app/data` mounted to a persistent volume (Compose provides `server-google-tokens`) so authorization survives container replacement. Local non-container installs default to the existing controller-local `tokens.json` path.
+
 ### Run the applications
 
 Start the API in one terminal:

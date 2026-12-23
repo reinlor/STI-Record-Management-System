@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState, useContext, useRef } from "react";
-import axios from "axios";
 import ViewRequestModal from "./ViewRequestModal";
 import { getStatusClasses } from "../components/statusClasses";
 import { Search, Loader2, X, ChevronDown, Filter, FileText, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
@@ -7,6 +6,7 @@ import { AuthContext } from "../../../AuthProvider.jsx";
 import LoadingDots from "../../../component/Loading.jsx";
 import { collection, query, where, onSnapshot } from "firebase/firestore";
 import { db } from "../../../firebaseClient.js";
+import { mockData } from "../../../demo/mockData";
 
 export default function StudentViewRequest() {
   const { authData } = useContext(AuthContext);
@@ -72,6 +72,12 @@ export default function StudentViewRequest() {
 
     const uid = authData.user.uid;
     setLoading(true);
+
+    if (authData.isGuest) {
+      setRequestData([...mockData.absentSlips, ...mockData.incidentReports]);
+      setLoading(false);
+      return;
+    }
 
     try {
       const absentRef = query(collection(db, "absentSlips"), where("sid", "==", uid));

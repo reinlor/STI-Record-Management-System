@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import axios from "axios";
 import {
   Search,
   ChevronLeft,
@@ -7,8 +8,6 @@ import {
   X,
 } from 'lucide-react';
 import LoadingDots from '../../../component/Loading';
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
 
 function ReferralFormHistory() {
   const navigate = useNavigate();
@@ -23,24 +22,24 @@ function ReferralFormHistory() {
 
   useEffect(() => {
     setLoading(true);
-
-    const unsubscribe = onSnapshot(
-      collection(db, "referralForm"),
-      (snapshot) => {
-        const data = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
-        setReferralData(data);
-        setLoading(false);
-      },
-      (error) => {
-        console.error("Error fetching referral list:", error);
-        setLoading(false);
+    let active = true;
+    const fetchReferrals = async () => {
+      try {
+        const response = await axios.get("/referral/getAll");
+        if (active) setReferralData(Array.isArray(response.data) ? response.data : []);
+      } catch (error) {
+        if (active) {
+          setReferralData([]);
+          if (error.response?.status !== 404) console.error("Error fetching referral list:", error);
+        }
+      } finally {
+        if (active) setLoading(false);
       }
-    );
-
-    return () => unsubscribe();
+    };
+    void fetchReferrals();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const formatDate = (timestamp) => {

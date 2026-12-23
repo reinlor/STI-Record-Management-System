@@ -1,36 +1,36 @@
 import React, { useState, useEffect } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
+import axios from "axios";
 import LoadingDots from "../../../component/Loading.jsx";
 
 export default function List({ searchTerm, sortOrder }) {
     const [auditList, setAuditList] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [currentPage, setCurrentPage] = useState(1);
+    const [refreshVersion, setRefreshVersion] = useState(0);
     const rowsPerPage = 10;
 
     useEffect(() => {
         setIsLoading(true);
-
-        const unsubscribe = onSnapshot(
-            collection(db, "auditLog"),
-            (snapshot) => {
-                const list = snapshot.docs.map((doc) => ({
-                    id: doc.id,
-                    ...doc.data(),
-                }));
-                setAuditList(list);
-                setIsLoading(false);
-            },
-            (error) => {
-                console.error("Error fetching audit log:", error);
-                setIsLoading(false);
+        let active = true;
+        const fetchAuditLog = async () => {
+            try {
+                const response = await axios.get("/user/audit-log");
+                if (active) setAuditList(Array.isArray(response.data) ? response.data : []);
+            } catch (error) {
+                if (active) {
+                    console.error("Error fetching audit log:", error);
+                    setAuditList([]);
+                }
+            } finally {
+                if (active) setIsLoading(false);
             }
-        );
-
-        return () => unsubscribe();
-    }, []);
+        };
+        void fetchAuditLog();
+        return () => {
+            active = false;
+        };
+    }, [refreshVersion]);
 
     useEffect(() => {
         setCurrentPage(1);
@@ -108,6 +108,9 @@ export default function List({ searchTerm, sortOrder }) {
 
     return (
         <div className="overflow-hidden rounded-lg shadow-md">
+            <div className="flex justify-end bg-white p-3">
+                <button type="button" onClick={() => setRefreshVersion((value) => value + 1)} className="text-sm font-medium text-[#0172bd] hover:underline">Refresh</button>
+            </div>
             <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-gray-200">
                     <thead className="bg-[#0172bd] text-white">

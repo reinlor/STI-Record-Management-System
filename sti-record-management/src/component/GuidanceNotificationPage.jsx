@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useContext } from "react";
 import { Bell, ClipboardList, FilePen, FilePlus, ChevronLeft, ChevronRight } from "lucide-react";
-import { doc, onSnapshot } from "firebase/firestore";
-import { db } from "../firebaseClient";
+import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import LoadingDots from "./Loading";
+import { AuthContext } from "../AuthProvider.jsx";
 
 const getVisiblePageNumbers = (currentPage, totalPages, maxVisible = 5) => {
   const pages = [];
@@ -22,6 +22,7 @@ const getVisiblePageNumbers = (currentPage, totalPages, maxVisible = 5) => {
 };
 
 const GuidanceNotificationPage = () => {
+  const { authData } = useContext(AuthContext) || { authData: {} };
   const [notifications, setNotifications] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
@@ -42,7 +43,7 @@ const GuidanceNotificationPage = () => {
       return new Date(val._seconds * 1000);
     }
 
-    // String format: "November 6, 2025 at 11:37:49 PM UTC+8"
+    // String format: "November 6, 2025 at 11:37:49 PM UTC+8"
     if (typeof val === "string") {
       // Try to extract the date part before " at "
       const [datePart, timePart] = val.split(" at ");
@@ -84,49 +85,25 @@ const GuidanceNotificationPage = () => {
 
   useEffect(() => {
     setIsLoading(true);
-
-    const requestRef = doc(db, "notification", "request");
-    const referralRef = doc(db, "notification", "referral");
-    const casesRef = doc(db, "notification", "cases");
-    const recordsRef = doc(db, "notification", "records");
-
-    const mergeData = (newData, type) => {
-      setNotifications((prev) => {
-        const filtered = prev.filter((n) => n.collectionType !== type);
-        const formatted = (newData || []).map((n) => ({ ...n, collectionType: type }));
-        return [...filtered, ...formatted];
-      });
+    let active = true;
+    const fetchNotifications = async () => {
+      try {
+        const response = await axios.get("/notifications/guidance");
+        if (active) setNotifications(response.data?.notifications || []);
+      } catch (error) {
+        console.error("Error fetching guidance notifications:", error);
+        if (active) setNotifications([]);
+      } finally {
+        if (active) setIsLoading(false);
+      }
     };
-
-    const unsubReq = onSnapshot(requestRef, (snap) => {
-      const data = snap.exists() ? snap.data().data || [] : [];
-      mergeData(data, "request");
-    });
-
-    const unsubRef = onSnapshot(referralRef, (snap) => {
-      const data = snap.exists() ? snap.data().data || [] : [];
-      mergeData(data, "referral");
-    });
-
-    const unsubCase = onSnapshot(casesRef, (snap) => {
-      const data = snap.exists() ? snap.data().data || [] : [];
-      mergeData(data, "cases");
-    });
-
-    const unsubRecord = onSnapshot(recordsRef, (snap) => {
-      const data = snap.exists() ? snap.data().data || [] : [];
-      mergeData(data, "records");
-    });
-
-    setIsLoading(false);
-
+    void fetchNotifications();
+    const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchNotifications(); }, 60000);
     return () => {
-      unsubReq();
-      unsubRef();
-      unsubCase();
-      unsubRecord();
+      active = false;
+      if (interval) clearInterval(interval);
     };
-  }, []);
+  }, [authData?.isGuest]);
 
   const today = new Date();
   const isToday = (d) =>

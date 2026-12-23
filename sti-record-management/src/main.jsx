@@ -9,6 +9,8 @@ import { initializeFirebase } from './firebaseClient';
 import LoadingDots from './component/Loading.jsx';
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
+import { readGuestState } from "./demo/guestState";
+import { installGuestApiAdapter } from "./demo/guestApiAdapter";
 
 // Set axios defaults before any requests
 axios.defaults.baseURL = import.meta.env.VITE_API_URL;
@@ -25,6 +27,11 @@ root.render(
 );
 
 async function startApp() {
+  if (readGuestState().enabled) {
+    installGuestApiAdapter();
+    root.render(<StrictMode><ToastContainer position="top-right" autoClose={3000} /><App /></StrictMode>);
+    return;
+  }
   try {
     const { auth } = await initializeFirebase();
 

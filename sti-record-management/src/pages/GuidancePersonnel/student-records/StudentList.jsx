@@ -30,8 +30,6 @@ import { toast } from "react-toastify";
 import ViolationPanel from "./components/ViolationPanel";
 import CasesTable from "./components/CasesTable";
 import LoadingDots from "../../../component/Loading";
-import { collection, onSnapshot } from "firebase/firestore";
-import { auth, db } from "../../../firebaseClient.js";
 import { AuthContext } from "../../../AuthProvider.jsx";
 
 const STATUS_OPTIONS = [
@@ -143,15 +141,12 @@ function StudentList() {
     // Fetch students and set filter options
     useEffect(() => {
         setLoading(true);
-
-        const unsubscribe = onSnapshot(
-            collection(db, "students"),
-            (snapshot) => {
-                const fetchedStudents = snapshot.docs.map((doc) => ({
-                    id: doc.id,
-                    ...doc.data(),
-                }));
-
+        let active = true;
+        const fetchStudents = async () => {
+            try {
+                const response = await axios.get("/student");
+                if (!active) return;
+                const fetchedStudents = Array.isArray(response.data) ? response.data : [];
                 setStudents(fetchedStudents);
 
                 const progs = new Set();
@@ -166,18 +161,23 @@ function StudentList() {
 
                 setProgramOptions(["all", ...Array.from(progs)]);
                 setSectionOptions(["all", ...Array.from(sects)]);
-                setLoading(false);
-            },
-            (err) => {
-                console.error("Error listening to students:", err);
+            } catch (err) {
+                if (!active) return;
+                console.error("Error loading students:", err);
                 toast.error("Error loading students.");
                 setError(err);
-                setLoading(false);
+                setStudents([]);
+            } finally {
+                if (active) setLoading(false);
             }
-        );
-
-        return () => unsubscribe();
-    }, []);
+        };
+        void fetchStudents();
+        const interval = authData?.isGuest ? null : setInterval(() => { if (document.visibilityState !== "hidden") void fetchStudents(); }, 60000);
+        return () => {
+            active = false;
+            if (interval) clearInterval(interval);
+        };
+    }, [authData?.isGuest]);
 
     if (loading) {
         return <LoadingDots />;

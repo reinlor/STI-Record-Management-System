@@ -1,17 +1,15 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useContext } from "react";
 import { Bell, ClipboardList, FilePen, FilePlus } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { doc, onSnapshot } from "firebase/firestore";
-import { db } from "../firebaseClient";
+import { AuthContext } from "../AuthProvider.jsx";
+import { getSharedNotificationRequest } from "../notificationRequests.js";
 
 const GuidanceNotificationIcon = () => {
+  const { authData } = useContext(AuthContext) || { authData: {} };
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [requests, setRequests] = useState([]);
-  const [referrals, setReferrals] = useState([]);
-  const [cases, setCases] = useState([]);
-  const [records, setRecords] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const dropdownRef = useRef(null);
+  const inFlightRef = useRef(false);
   const navigate = useNavigate();
 
   const today = new Date();
@@ -40,50 +38,32 @@ const GuidanceNotificationIcon = () => {
   };
 
   useEffect(() => {
-    const requestRef = doc(db, "notification", "request");
-    const referralRef = doc(db, "notification", "referral");
-    const casesRef = doc(db, "notification", "cases");
-    const recordsRef = doc(db, "notification", "records");
-
-    const unsubscribeRequest = onSnapshot(requestRef, (requestSnapshot) => {
-      const requestData = requestSnapshot.exists()
-        ? requestSnapshot.data().data || []
-        : [];
-      setRequests(requestData.map((n) => ({ ...n, collectionType: "request" })));
-    });
-
-    const unsubscribeReferral = onSnapshot(referralRef, (referralSnapshot) => {
-      const referralData = referralSnapshot.exists()
-        ? referralSnapshot.data().data || []
-        : [];
-      setReferrals(referralData.map((n) => ({ ...n, collectionType: "referral" })));
-    });
-
-    const unsubscribeCases = onSnapshot(casesRef, (casesSnapshot) => {
-      const referralData = casesSnapshot.exists()
-        ? casesSnapshot.data().data || []
-        : [];
-      setCases(referralData.map((n) => ({ ...n, collectionType: "cases" })));
-    });
-
-    const unsubscribeRecords = onSnapshot(recordsRef, (recordSnapshot) => {
-      const referralData = recordSnapshot.exists()
-        ? recordSnapshot.data().data || []
-        : [];
-      setRecords(referralData.map((n) => ({ ...n, collectionType: "records" })));
-    });
-
-    return () => {
-      unsubscribeRequest();
-      unsubscribeReferral();
-      unsubscribeCases();
-      unsubscribeRecords();
+    let active = true;
+    const fetchNotifications = async (force = false) => {
+      if (!active || inFlightRef.current || (!force && document.visibilityState === "hidden")) return;
+      inFlightRef.current = true;
+      try {
+        const response = await getSharedNotificationRequest("/notifications/guidance");
+        if (active) setNotifications(response.data?.notifications || []);
+      } catch (error) {
+        if (active && error?.code !== "ERR_CANCELED" && error?.name !== "CanceledError") {
+          console.error("Error fetching guidance notifications:", error);
+          setNotifications([]);
+        }
+      } finally {
+        inFlightRef.current = false;
+      }
     };
-  }, []);
-
-  useEffect(() => {
-    setNotifications([...requests, ...referrals, ...cases, ...records]);
-  }, [requests, referrals, cases, records]);
+    void fetchNotifications(true);
+    const interval = authData?.isGuest ? null : setInterval(() => { void fetchNotifications(); }, 60000);
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") void fetchNotifications(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      if (interval) clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [authData?.isGuest, authData?.uid, authData?.user?.uid]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {

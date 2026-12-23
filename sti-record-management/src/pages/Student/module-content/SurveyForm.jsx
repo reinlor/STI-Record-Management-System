@@ -1,11 +1,14 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useContext } from "react";
 import axios from "axios";
 import { Send, Loader2 } from "lucide-react";
 import { toast } from "react-toastify";
 import { auth } from "../../../firebaseClient";
 import LoadingDots from "../../../component/Loading";
+import { AuthContext } from "../../../AuthProvider.jsx";
+import { notifyGuestReadOnly } from "../../../demo/guestApiAdapter";
 
 export default function SurveyForm({ surveyName }) {
+  const { authData } = useContext(AuthContext) || { authData: {} };
   const [survey, setSurvey] = useState(null);
   const [responses, setResponses] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -119,6 +122,11 @@ export default function SurveyForm({ surveyName }) {
   const handleSubmit = async () => {
     if (Object.keys(responses).length < survey.questions.length) {
       toast.warn("Please answer all questions before submitting.");
+      return;
+    }
+
+    if (authData?.isGuest) {
+      notifyGuestReadOnly();
       return;
     }
 

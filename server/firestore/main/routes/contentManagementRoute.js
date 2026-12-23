@@ -1,5 +1,6 @@
 const express = require("express");
 const multer = require("multer");
+const { makeSecureUpload } = require("../../../middleware/secureUpload");
 
 const {
     addAnnouncement,
@@ -30,9 +31,13 @@ const {
     updateAnnouncement
 } = require("../controller/contentManagementController.js");
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = makeSecureUpload({ storage: multer.memoryStorage(), maxFileBytes: 20 * 1024 * 1024, maxFiles: 1, allowedExtensions: ['.pdf'] });
 
 const router = express.Router();
+const { requireGuidanceRole } = require("../../../middleware/rbac");
+router.use((req, res, next) => req.method === "GET" && req.path === "/wellness/get" && req.user?.role === "Student"
+  ? next()
+  : requireGuidanceRole(req, res, next));
 
 router.post("/announcement/add", addAnnouncement);
 router.post("/program/add", addProgram);
@@ -43,8 +48,8 @@ router.put("/strand/update", updateStrand);
 router.delete("/strand/delete", deleteStrand);
 
 router.put("/wellness/change", changeWellnessLink);
-router.put("/studentHandbook/add", upload.single("file"), addCollegeStudentHandbook);
-router.put("/shsStudentHandbook/add", upload.single("file"), addShsStudentHandbook);
+router.put("/studentHandbook/add", upload("file", "single"), addCollegeStudentHandbook);
+router.put("/shsStudentHandbook/add", upload("file", "single"), addShsStudentHandbook);
 
 router.get("/program/get", getProgram);
 router.get("/strand/get", getStrand);

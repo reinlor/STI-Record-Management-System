@@ -12,8 +12,6 @@ import {
   ChevronRight,
 } from "lucide-react";
 import LoadingDots from "../../../component/Loading";
-import { collection, onSnapshot, query, orderBy } from "firebase/firestore";
-import { db } from "../../../firebaseClient.js";
 
 function BackNRestore() {
   const { authData } = useContext(AuthContext);
@@ -22,6 +20,7 @@ function BackNRestore() {
   const [logs, setLogs] = useState([]);
   const [isExporting, setIsExporting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [isRestoring, setIsRestoring] = useState(false);
   const navigate = useNavigate()
 
@@ -57,58 +56,39 @@ function BackNRestore() {
 
   useEffect(() => {
     setIsLoading(true);
-
-    let logsInitialized = false;
-    let scheduleInitialized = false;
-
-    const logsQuery = query(collection(db, "backupLogs"), orderBy("time", "desc"));
-    const unsubscribeLogs = onSnapshot(logsQuery, (snapshot) => {
-      const newLogs = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-
-      newLogs.sort((a, b) => {
-        const aDate = parseDate(a.time) || parseDate(a.createdAt);
-        const bDate = parseDate(b.time) || parseDate(b.createdAt);
-
-        return bDate - aDate;
-      });
-
-      console.log("🧩 Raw backup logs:", newLogs);
-      console.log("Parsed log times:", newLogs.map(l => ({
-        id: l.id,
-        raw: l.time,
-        parsed: parseDate(l.time)
-      })));
-      setLogs(newLogs);
-      logsInitialized = true;
-      if (scheduleInitialized) setIsLoading(false);
-    });
-
-    const unsubscribeSchedule = onSnapshot(collection(db, "backupSettings"), (snapshot) => {
-      snapshot.forEach((doc) => {
-        if (doc.id === "schedule") {
-          const data = doc.data();
-          if (data?.schedule) setSchedule(data.schedule);
-          if (data?.nextBackup) setNextBackup(data.nextBackup);
-        }
-      });
-      scheduleInitialized = true;
-      if (logsInitialized) setIsLoading(false);
-    });
-
-    return () => {
-      unsubscribeLogs();
-      unsubscribeSchedule();
+    let active = true;
+    const fetchBackupStatus = async () => {
+      try {
+        const [logsResponse, scheduleResponse] = await Promise.all([
+          axios.get("/backup/logs"),
+          axios.get("/backup/schedule"),
+        ]);
+        if (!active) return;
+        const newLogs = (logsResponse.data?.logs || []).sort((a, b) => {
+          const aDate = parseDate(a.time) || parseDate(a.createdAt);
+          const bDate = parseDate(b.time) || parseDate(b.createdAt);
+          return (bDate?.getTime() || 0) - (aDate?.getTime() || 0);
+        });
+        setLogs(newLogs);
+        setSchedule(scheduleResponse.data?.schedule || "none");
+        setNextBackup(scheduleResponse.data?.nextBackup || null);
+      } catch (error) {
+        if (active) console.error("Error fetching backup status:", error);
+      } finally {
+        if (active) setIsLoading(false);
+      }
     };
-  }, []);
-
+    void fetchBackupStatus();
+    return () => {
+      active = false;
+    };
+  }, [refreshVersion]);
   const handleScheduleChange = async (e) => {
     const value = e.target.value;
     setSchedule(value);
     try {
       await axios.post("/backup/schedule", { schedule: value });
+      setRefreshVersion((version) => version + 1);
       toast.success(`Backup schedule set to ${value}`);
     } catch (error) {
       console.error("Error updating schedule:", error);
@@ -121,8 +101,7 @@ function BackNRestore() {
     try {
       await axios.post("/backup/export-now");
       toast.success("Backup completed successfully");
-      const scheduleRes = await axios.get("/backup/schedule");
-      if (scheduleRes.data?.nextBackup) setNextBackup(scheduleRes.data.nextBackup);
+      setRefreshVersion((version) => version + 1);
     } catch (error) {
       console.error("Error during backup:", error);
       toast.error("Backup failed");
@@ -179,6 +158,7 @@ function BackNRestore() {
             Backup & Restore
           </h1>
         </div>
+        <button type="button" onClick={() => setRefreshVersion((version) => version + 1)} className="self-end text-sm font-medium text-[#0172bd] hover:underline">Refresh status</button>
 
         {/* Schedule Section */}
         <div className="bg-blue-50 p-4 rounded-xl border border-blue-200 flex flex-col gap-4">

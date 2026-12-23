@@ -1,17 +1,17 @@
 import React, { useState, useRef, useEffect, useContext } from "react";
 import { AuthContext } from '../AuthProvider.jsx';
 import { Bell, Check, X, ClipboardList, Clock } from "lucide-react";
-import { doc, onSnapshot, updateDoc } from "firebase/firestore";
-import { db } from "../firebaseClient";
+import axios from "axios";
 
 const NotificationIcon = ({ setSelected }) => {
   const { authData } = useContext(AuthContext);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const uid = authData?.user?.uid
-  const role = authData?.user?.role.toLowerCase() || 'student'
+  const role = (authData?.user?.role || 'student').toLowerCase();
 
   const dropdownRef = useRef(null);
+  const inFlightRef = useRef(false);
 
   const unreadCount = notifications.filter((notif) => !notif.isRead).length;
 
@@ -19,19 +19,18 @@ const NotificationIcon = ({ setSelected }) => {
 
   const markAllAsRead = async () => {
     if (!uid) return;
-    const docRef = doc(db, "notification", role);
-
     const updated = notifications.map((n) => ({ ...n, isRead: true }));
-    await updateDoc(docRef, { [uid]: updated });
+    await axios.put("/notifications/self/read", {});
+    setNotifications(updated);
   };
 
   const handleNotificationClick = async (id) => {
     if (!uid) return;
-    const docRef = doc(db, "notification", role);
     const updated = notifications.map((n) =>
       n.notifID === id ? { ...n, isRead: true } : n
     );
-    await updateDoc(docRef, { [uid]: updated });
+    await axios.put("/notifications/self/read", { notifID: id });
+    setNotifications(updated);
   };
 
   useEffect(() => {
@@ -46,17 +45,32 @@ const NotificationIcon = ({ setSelected }) => {
 
   useEffect(() => {
     if (!uid) return;
-    const docRef = doc(db, "notification", role);
-
-    const unsubscribe = onSnapshot(docRef, (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.data();
-        setNotifications(data[uid] || []);
+    let active = true;
+    const fetchNotifications = async (force = false) => {
+      if (!active || inFlightRef.current || (!force && document.visibilityState === "hidden")) return;
+      inFlightRef.current = true;
+      try {
+        const response = await axios.get("/notifications/self");
+        if (active) setNotifications(response.data?.notifications || []);
+      } catch (error) {
+        if (active && error?.code !== "ERR_CANCELED" && error?.name !== "CanceledError") {
+          console.error("Error fetching notifications:", error);
+          setNotifications([]);
+        }
+      } finally {
+        inFlightRef.current = false;
       }
-    });
-
-    return () => unsubscribe();
-  }, [uid]);
+    };
+    void fetchNotifications(true);
+    const interval = authData?.isGuest ? null : setInterval(() => { void fetchNotifications(); }, 60000);
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") void fetchNotifications(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      if (interval) clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [uid, role, authData?.isGuest]);
 
   const parseToDate = (val) => {
     if (!val) return null;

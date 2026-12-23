@@ -13,6 +13,7 @@ const {
 const { getChartDataCollection } = require("../models/chartDataModel");
 const { getNotificationCollection } = require("../models/notificationModel.js");
 const { getContentManagementCollection } = require("../models/contentManagementModel.js");
+const { respondWithError } = require("../../../middleware/errorHandler");
 const addAuditLog = async (processedBy, uid, position, action) => {
   try {
     await admin.firestore().collection("auditLog").add({
@@ -23,7 +24,7 @@ const addAuditLog = async (processedBy, uid, position, action) => {
       date: admin.firestore.FieldValue.serverTimestamp()
     });
   } catch (error) {
-    console.error("Error adding audit log:", error);
+    console.error("Error adding audit log:", { name: error?.name, code: error?.code });
   }
 };
 // SLIPS / Passes Schema
@@ -51,6 +52,7 @@ const addAbsentSlip = async (req, res) => {
   // Track uploaded files' public_ids for cleanup
   const uploadedPublicIds = [];
   try {
+    if (req.user?.role !== "Student" || req.user.uid !== req.body.sid) return res.status(403).json({ error: "Insufficient permissions" });
     let excuseLetterUrl = "",
       medicalCertificateUrl = "",
       guardianValidIDUrl = "";
@@ -177,10 +179,12 @@ const addAbsentSlip = async (req, res) => {
     // Clean up uploaded files if any error occurs
     if (uploadedPublicIds.length) {
       for (const public_id of uploadedPublicIds) {
-        await cloudinary.uploader.destroy(public_id);
+        await cloudinary.uploader.destroy(public_id).catch((cleanupError) => {
+          console.error("Slip cleanup failed:", { name: cleanupError?.name, code: cleanupError?.code });
+        });
       }
     }
-    res.status(500).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -201,7 +205,7 @@ const getAllAbsentSlip = async (req, res) => {
     }));
     res.status(200).send(absentSlips);
   } catch (error) {
-    res.status(404).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -227,7 +231,7 @@ const getAbsentSlip = async (req, res) => {
 
     res.status(200).send(absentSlips);
   } catch (error) {
-    res.status(404).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -257,7 +261,7 @@ const getAllSlips = async (req, res) => {
 
     res.status(200).json(allSlips);
   } catch (error) {
-    res.status(404).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -290,20 +294,19 @@ const getAllSlipsById = async (req, res) => {
 
     res.status(200).json(allSlips);
   } catch (error) {
-    res.status(404).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
 // Controller Function for updating slips/passes
 const updateSlipStatus = async (req, res) => {
   const { slipType, slipId } = req.params;
-  const {
-    status, remarks, uid, name, studentName, pickUpDate,
-    processedUID, position, role
-  } = req.body;
+  const { status, remarks, pickUpDate } = req.body;
+  const name = req.user.name || req.user.email || req.user.uid;
+  const role = req.user.role;
 
   const statusSchema = Joi.object({
-    status: Joi.string().valid("Approved", "Denied", "In Progress", "Denied", "Cancelled", "Inactive", "Resolved").required(),
+    status: Joi.string().valid("Approved", "Denied", "Rejected", "In Progress", "Cancelled", "Inactive", "Resolved").required(),
     remarks: Joi.string().required(),
     pickUpDate: Joi.string().optional().empty(''),
   });
@@ -343,6 +346,9 @@ const updateSlipStatus = async (req, res) => {
     if (!doc.exists) {
       return res.status(404).json({ error: "Slip not found." });
     }
+    const record = doc.data();
+    const uid = record.sid;
+    const studentName = record.name;
 
     const updateData = {
       status,
@@ -418,11 +424,11 @@ const updateSlipStatus = async (req, res) => {
       });
 
     // Audit Log
-    if (role === "Admin") {
-      await addAuditLog(name, processedUID, position, `Change a ${slipType} status of ID:${slipId} into ${status}`);
+    if (["Admin", "Disciplinary", "Super Admin"].includes(role)) {
+      await addAuditLog(name, req.user.uid, role, `Change a ${slipType} status of ID:${slipId} into ${status}`);
     }
   } catch (error) {
-    res.status(500).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -453,6 +459,11 @@ const cancelRequestSlip = async (req, res) => {
       return res.status(404).json({ error: "Slip not found." });
     }
 
+    const record = doc.data();
+    if (["Student", "Teacher"].includes(req.user?.role) && req.user.uid !== record.sid && req.user.uid !== record.employeeID) {
+      return res.status(403).json({ error: "Insufficient permissions" });
+    }
+
     await docRef.update({
       status: "Cancelled",
       processedDate: Timestamp.fromDate(new Date())
@@ -462,7 +473,7 @@ const cancelRequestSlip = async (req, res) => {
       .status(200)
       .send({ message: `Slip ${slipId} has been successfully cancelled.` });
   } catch (error) {
-    res.status(500).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -492,6 +503,7 @@ const followUpSlip = async (req, res) => {
     }
 
     const currentData = doc.data();
+    if (req.user?.role !== "Student" || req.user.uid !== currentData.sid) return res.status(403).json({ error: "Insufficient permissions" });
     const followUpCount = (currentData.followUpCount || 0) + 1;
     const followUpDates = currentData.followUpDates || [];
     followUpDates.push(Timestamp.fromDate(new Date()));
@@ -535,8 +547,7 @@ const followUpSlip = async (req, res) => {
       followUpCount,
     });
   } catch (error) {
-    console.error("Follow-up error:", error);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 

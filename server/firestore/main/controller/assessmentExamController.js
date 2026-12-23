@@ -236,7 +236,11 @@ const getAllSurveys = async (req, res) => {
   try {
     const data = await getAssessmentFormData();
     if (!data) return res.status(200).send({ surveys: {} });
-    res.status(200).send({ surveys: data.surveys || {} });
+    const surveys = data.surveys || {};
+    if (req.user?.role === "Student") {
+      return res.status(200).send({ surveys: Object.fromEntries(Object.entries(surveys).filter(([, survey]) => survey?.isReleased === true)) });
+    }
+    return res.status(200).send({ surveys });
   } catch (err) {
     console.error("getAllSurveys:", err);
     res.status(500).send({ error: err.message });
@@ -253,6 +257,9 @@ const getSurveyByName = async (req, res) => {
     const data = await getAssessmentFormData();
     if (!data || !data.surveys || !data.surveys[surveyName]) {
       return res.status(404).send({ error: "Survey not found" });
+    }
+    if (req.user?.role === "Student" && data.surveys[surveyName].isReleased !== true) {
+      return res.status(404).send({ error: "Survey unavailable" });
     }
     res.status(200).send({ surveyName, ...data.surveys[surveyName] });
   } catch (err) {

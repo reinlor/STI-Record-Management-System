@@ -3,6 +3,8 @@ const { google } = require("googleapis");
 const fs = require("fs");
 const path = require("path");
 const db = admin.firestore();
+const { getMaxBackupBytes, getMaxBackupDocs } = require("../backupLimits");
+const { getTokenPath } = require("./tokenPath");
 
 const {
     GOOGLE_CLIENT_ID,
@@ -11,8 +13,10 @@ const {
     GOOGLE_DRIVE_FOLDER_ID,
 } = process.env;
 
-const TOKEN_PATH = path.join(__dirname, "tokens.json");
+const TOKEN_PATH = getTokenPath();
 const TMP_DIR = path.join(__dirname, "../../../tmp");
+const LOCK_REF = db.collection("backupSettings").doc("lock");
+const LEASE_MS = 60 * 60 * 1000;
 
 if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR, { recursive: true });
 
@@ -64,27 +68,74 @@ exports.oauth2callback = async (req, res) => {
     }
 };
 
-exports.runBackup = async () => {
+exports.runBackup = async (scheduleInfo = null) => {
+    const ownerId = require("crypto").randomUUID();
+    const now = Date.now();
+    const acquired = await db.runTransaction(async (tx) => {
+        const lock = await tx.get(LOCK_REF);
+        if (lock.exists && lock.data().status === "in-progress" && new Date(lock.data().leaseUntil).getTime() > now) return false;
+        tx.set(LOCK_REF, { status: "in-progress", ownerId, startedAt: new Date(now).toISOString(), leaseUntil: new Date(now + LEASE_MS).toISOString() });
+        return true;
+    });
+    if (!acquired) return { success: false, skipped: true, error: "Backup already in progress" };
+    let tempPath;
+    let output;
+    let streamClosed = Promise.resolve();
     try {
         console.log("🟢 Starting Google Drive backup...");
 
         const collections = await db.listCollections();
-        const backupData = {};
-
-        for (const collection of collections) {
-            const snapshot = await collection.get();
-            backupData[collection.id] = snapshot.docs.map((doc) => ({
-                id: doc.id,
-                data: doc.data(),
-            }));
-        }
-
         const now = new Date();
         const safeIso = now.toISOString().replace(/[:]/g, "-");
         const fileName = `backup-${safeIso}.json`;
-        const tempPath = path.join(TMP_DIR, fileName);
-
-        fs.writeFileSync(tempPath, JSON.stringify(backupData, null, 2), "utf8");
+        tempPath = path.join(TMP_DIR, `${fileName}.${ownerId}.partial`);
+        output = fs.createWriteStream(tempPath, { encoding: "utf8" });
+        streamClosed = new Promise((resolve) => output.once("close", resolve));
+        let streamError;
+        const streamErrorPromise = new Promise((_, reject) => output.on("error", (error) => { streamError = error; reject(error); }));
+        streamErrorPromise.catch(() => {});
+        const awaitHealthy = (promise) => Promise.race([promise, streamErrorPromise]);
+        const maxBytes = getMaxBackupBytes();
+        const maxDocs = getMaxBackupDocs();
+        let bytesWritten = 0;
+        let docCount = 0;
+        const write = async (chunk) => {
+            const nextBytes = bytesWritten + Buffer.byteLength(chunk, "utf8");
+            if (nextBytes > maxBytes) throw Object.assign(new Error("Backup exceeds the maximum allowed byte count"), { code: "BACKUP_TOO_LARGE" });
+            bytesWritten = nextBytes;
+            await awaitHealthy(new Promise((resolve, reject) => {
+                if (output.write(chunk)) resolve();
+                else { output.once("drain", resolve); output.once("error", reject); }
+            }));
+        };
+        await write("{");
+        let collectionCount = 0;
+        for (const collection of collections) {
+            if (collection.id === "backupSettings") continue;
+            await write(`${collectionCount++ ? "," : ""}${JSON.stringify(collection.id)}:[`);
+            let cursor = null;
+            let first = true;
+            while (true) {
+                let query = collection.orderBy("__name__").limit(400);
+                if (cursor) query = query.startAfter(cursor);
+                const snapshot = await awaitHealthy(query.get());
+                if (snapshot.empty) break;
+                cursor = snapshot.docs[snapshot.docs.length - 1];
+                for (const doc of snapshot.docs) {
+                    docCount += 1;
+                    if (docCount > maxDocs) throw Object.assign(new Error("Backup exceeds the maximum allowed document count"), { code: "BACKUP_TOO_MANY_DOCS" });
+                    await write(`${first ? "" : ","}${JSON.stringify({ id: doc.id, data: doc.data() })}`);
+                    first = false;
+                }
+            }
+            await write("]");
+        }
+        await write("}");
+        await awaitHealthy(new Promise((resolve, reject) => output.end(resolve).on("error", reject)));
+        await streamClosed;
+        const finalPath = path.join(TMP_DIR, fileName);
+        fs.renameSync(tempPath, finalPath);
+        tempPath = finalPath;
 
         const fileMetadata = {
             name: fileName,
@@ -101,16 +152,15 @@ exports.runBackup = async () => {
             fields: "id, name, webViewLink",
         });
 
-        fs.unlinkSync(tempPath);
+        fs.unlinkSync(tempPath); tempPath = null;
 
+        const backupDocRef = db.collection("backups").doc();
         const existingActive = await db.collection("backups").where("status", "==", "active").get();
         if (!existingActive.empty) {
             const batch = db.batch();
             existingActive.forEach((doc) => batch.update(doc.ref, { status: "expired" }));
             await batch.commit();
         }
-
-        const backupDocRef = db.collection("backups").doc();
         await backupDocRef.set({
             fileId: uploadRes.data.id,
             fileName: uploadRes.data.name,
@@ -127,6 +177,16 @@ exports.runBackup = async () => {
             fileName: uploadRes.data.name,
         });
 
+        if (scheduleInfo?.nextBackup && scheduleInfo.schedule && scheduleInfo.currentNextBackup) {
+            await db.runTransaction(async (tx) => {
+                const scheduleRef = db.collection("backupSettings").doc("schedule");
+                const scheduleSnap = await tx.get(scheduleRef);
+                const live = scheduleSnap.data() || {};
+                if (live.schedule !== scheduleInfo.schedule || live.updatedAt !== scheduleInfo.updatedAt || live.nextBackup !== scheduleInfo.currentNextBackup) return;
+                tx.set(scheduleRef, { nextBackup: scheduleInfo.nextBackup.toISOString() }, { merge: true });
+            });
+        }
+
         console.log("✅ Backup uploaded to Google Drive:", uploadRes.data.webViewLink);
         return { success: true, fileId: uploadRes.data.id, fileName: uploadRes.data.name };
     } catch (error) {
@@ -136,7 +196,22 @@ exports.runBackup = async () => {
             status: "failed",
             error: error.message,
         });
-        return { success: false, error: error.message };
+        return { success: false, error: error.message, errorCode: error.code };
+    } finally {
+        if (output && !output.writableFinished && !output.destroyed) output.destroy();
+        if (output && !output.closed) await streamClosed;
+        if (tempPath && fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+            try {
+                await db.runTransaction(async (tx) => {
+                    const lock = await tx.get(LOCK_REF);
+                    if (lock.exists && lock.data().ownerId === ownerId) tx.delete(LOCK_REF);
+                });
+                break;
+            } catch (releaseError) {
+                if (attempt === 3) console.error("Backup lock release failed after retries", { attempts: attempt, code: releaseError.code || "unknown" });
+            }
+        }
     }
 };
 
@@ -190,9 +265,14 @@ exports.setBackupSchedule = async (req, res) => {
         }
 
         await db.collection("backupSettings").doc("schedule").set(
-            { schedule, nextBackup: nextBackup ? nextBackup.toISOString() : null },
+            { schedule, nextBackup: nextBackup ? nextBackup.toISOString() : null, updatedAt: new Date().toISOString() },
             { merge: true }
         );
+
+        if (process.env.ENABLE_CRON === "true") {
+            const { rescheduleBackup } = require("../../../backupScheduler");
+            void rescheduleBackup();
+        }
 
         res.status(200).json({ message: "Schedule updated", schedule, nextBackup });
     } catch (err) {

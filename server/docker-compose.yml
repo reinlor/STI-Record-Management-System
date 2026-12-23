@@ -1,0 +1,26 @@
+services:
+  server:
+    build: .
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${PORT:-5000}:${PORT:-5000}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: "0.0.0.0"
+      ENABLE_CRON: "${ENABLE_CRON:-false}"
+    volumes:
+      - server-tmp:/app/tmp
+      - server-uploads:/app/uploads
+      - server-firestore-uploads:/app/firestore/main/uploads
+      - server-google-tokens:/app/data
+
+volumes:
+  server-tmp:
+  server-uploads:
+  server-firestore-uploads:
+  server-google-tokens:

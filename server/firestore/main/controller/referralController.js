@@ -5,6 +5,7 @@ const { getNotificationCollection } = require("../models/notificationModel");
 const { getContentManagementCollection } = require("../models/contentManagementModel");
 const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 const admin = require("firebase-admin");
+const { respondWithError } = require("../../../middleware/errorHandler");
 
 // Referral Schema
 const referralSchema = Joi.object({
@@ -63,7 +64,7 @@ const addAuditLog = async (processedBy, uid, position, action) => {
       date: admin.firestore.FieldValue.serverTimestamp()
     });
   } catch (error) {
-    console.error("Error adding audit log:", error);
+    console.error("Error adding audit log:", { name: error?.name, code: error?.code });
   }
 };
 
@@ -72,7 +73,7 @@ const addReferral = async (req, res) => {
   try {
     referralSchema.validate(req.body);
 
-    const { error, value: newReferral } = referralSchema.validate(req.body);
+    const { error, value: newReferral } = referralSchema.validate({ ...req.body, employeeID: req.user.uid, referredBy: req.user.name || req.user.email || req.user.uid });
     if (error) {
       return res.status(400).json({ error: error.details[0].message });
     }
@@ -96,7 +97,7 @@ const addReferral = async (req, res) => {
       isRead: false,
       notifID: `adminReferral-${existingAdminNotification.length + 1}`,
       type: 'Submission',
-      subject: `${req.body.referredBy} has submitted a referral`
+      subject: `${newReferral.referredBy} has submitted a referral`
     }
 
     const updatedAdminNotifications = [...existingAdminNotification, newAdminNotification]
@@ -111,8 +112,7 @@ const addReferral = async (req, res) => {
       message: `Referral form added successfully.`,
     });
   } catch (error) {
-    console.error(`Referral form error: ${error}`);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -120,8 +120,8 @@ const addReferral = async (req, res) => {
 const updateReferral = async (req, res) => {
   try {
     const { id } = req.params;
-    const { id: _, name, uid,
-      processedUID, position, role, ...updates } = req.body;
+    const updates = { ...req.body };
+    for (const field of ["id", "name", "uid", "processedUID", "position", "role"]) delete updates[field];
 
     if (!updates || Object.keys(updates).length === 0) {
       return res.status(400).json({ error: "No update data provided" });
@@ -138,6 +138,9 @@ const updateReferral = async (req, res) => {
     if (!doc.exists) {
       return res.status(404).json({ error: "Student not found" });
     }
+    if (req.user?.role === "Teacher" && doc.data().employeeID !== req.user.uid) return res.status(403).json({ error: "Insufficient permissions" });
+    const uid = doc.data().employeeID;
+    const name = req.user.name || req.user.email || req.user.uid;
 
     await referralRef.set({ feedBackDate: Timestamp.fromDate(new Date()), ...validatedUpdates }, { merge: true });
 
@@ -232,8 +235,8 @@ const updateReferral = async (req, res) => {
     //
 
     // Audit Log
-    if (role === "Admin") {
-      await addAuditLog(name, processedUID, position, `Change a referral form status of ID:${id} into ${updates.status}`);
+    if (["Admin", "Disciplinary", "Super Admin"].includes(req.user.role)) {
+      await addAuditLog(req.user.name || req.user.email || req.user.uid, req.user.uid, req.user.role, `Change a referral form status of ID:${id} into ${updates.status}`);
     }
 
     res.status(201).json({
@@ -241,8 +244,7 @@ const updateReferral = async (req, res) => {
       updates: updates,
     });
   } catch (error) {
-    console.error(`Referral form error: ${error}`);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -257,6 +259,7 @@ const cancelReferral = async (req, res) => {
     if (!doc.exists) {
       return res.status(404).json({ error: "Slip not found." });
     }
+    if (req.user?.role === "Teacher" && doc.data().employeeID !== req.user.uid) return res.status(403).json({ error: "Insufficient permissions" });
 
     await docRef.update({
       status: "Cancelled",
@@ -265,7 +268,7 @@ const cancelReferral = async (req, res) => {
 
     res.status(200).send({ message: `Referral ${referralId} has been successfully cancelled.` });
   } catch (error) {
-    res.status(500).send({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 }
 
@@ -287,8 +290,7 @@ const getAllReferral = async (req, res) => {
 
     res.status(200).json(referrals);
   } catch (error) {
-    console.error(`Referral form error: ${error}`);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -312,9 +314,7 @@ const getReferral = async (req, res) => {
 
     res.status(200).json(referralData);
   } catch (error) {
-    res.status(500).json({
-      error: `Error fetching the referral form: ${error.message}`,
-    });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 
@@ -340,14 +340,13 @@ const getReferralById = async (req, res) => {
 
     res.status(200).json(referrals);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 }
 
 // Controller function for follow-up request
 const followUpReferral = async (req, res) => {
   const { referralId } = req.params;
-  const { teacherName, teacherId, email } = req.body;
 
   try {
     const docRef = getReferralFormCollection().doc(referralId);
@@ -358,6 +357,8 @@ const followUpReferral = async (req, res) => {
     }
 
     const currentData = doc.data();
+    if (currentData.employeeID !== req.user.uid) return res.status(403).json({ error: "Insufficient permissions" });
+    const teacherName = req.user.name || req.user.email || req.user.uid;
     const followUpCount = (currentData.followUpCount || 0) + 1;
     const followUpDates = currentData.followUpDates || [];
     followUpDates.push(Timestamp.fromDate(new Date()));
@@ -401,8 +402,7 @@ const followUpReferral = async (req, res) => {
       followUpCount,
     });
   } catch (error) {
-    console.error("Follow-up error:", error);
-    res.status(500).json({ error: error.message });
+    return respondWithError(req, res, error, { fallbackStatus: 503 });
   }
 };
 

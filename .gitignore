@@ -1,0 +1,4 @@
+server/tmp/backup-*.json
+server/tmp/backup-*.partial
+server/tmp/restore-*
+server/firestore/backup/controller/tokens.json

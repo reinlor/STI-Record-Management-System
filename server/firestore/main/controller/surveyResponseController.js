@@ -1,5 +1,7 @@
 const admin = require('firebase-admin');
 const { getSurveyResponsesCollection } = require('../models/surveyResponseModel');
+const { getAssessmentExamCollection } = require('../models/assessmentExamModel');
+const crypto = require('crypto');
 
 const normalizeAnswer = (a) => {
     if (typeof a === 'string') return a;
@@ -9,29 +11,30 @@ const normalizeAnswer = (a) => {
 };
 
 // controllers/surveyResponseController.js
-const submitSurvey = async (req, res) => {
+const createSubmitSurvey = ({ getSurvey = getAssessmentExamCollection, getResponses = getSurveyResponsesCollection, firestore = () => admin.firestore() } = {}) => async (req, res) => {
   try {
-    const { surveyName, responses, studentId = null, meta = null } = req.body;
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    const { surveyName, responses, meta = null } = body;
+    const studentId = req.user?.uid;
+    if (req.user?.role !== "Student") return res.status(403).json({ error: "Insufficient permissions" });
+    if (typeof studentId !== "string" || !studentId) return res.status(403).json({ error: "Student identity is unavailable" });
+    if (Object.prototype.hasOwnProperty.call(body, "studentId") && body.studentId !== studentId) return res.status(403).json({ error: "Student identity mismatch" });
 
-    if (!surveyName) return res.status(400).json({ error: "surveyName is required" });
+  if (typeof surveyName !== "string" || !surveyName) return res.status(400).json({ error: "surveyName is required" });
     if (!Array.isArray(responses) || responses.length === 0)
       return res.status(400).json({ error: "responses (array) is required" });
+  if (responses.some((response) => !response || typeof response !== "object" || Array.isArray(response))) return res.status(400).json({ error: "Invalid survey responses" });
 
-    if (!studentId) {
-      return res.status(400).json({ error: "studentId is required to prevent duplicates" });
+    const surveyDoc = await getSurvey().doc("assessmentForm").get();
+    const survey = surveyDoc.data()?.surveys?.[surveyName];
+    if (!survey || survey.isReleased !== true) return res.status(400).json({ error: "Survey is unavailable" });
+    if (Array.isArray(survey.questions) && responses.length !== survey.questions.length) {
+      return res.status(400).json({ error: "Response count must match the survey question count" });
     }
 
     // ✅ Check if student already submitted this survey
-    const existing = await getSurveyResponsesCollection()
-      .where("surveyName", "==", surveyName)
-      .where("studentId", "==", studentId)
-      .limit(1)
-      .get();
-
-    if (!existing.empty) {
-      return res.status(400).json({ error: "You have already completed this survey." });
-    }
-
+    const responseId = crypto.createHash("sha256").update(JSON.stringify([surveyName, studentId])).digest("hex");
+    const responseRef = getResponses().doc(responseId);
     // compute totalScore if scores are provided
     const numericScores = responses
       .map((r) => (typeof r.score === "number" ? r.score : null))
@@ -48,13 +51,28 @@ const submitSurvey = async (req, res) => {
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     };
 
-    const docRef = await getSurveyResponsesCollection().add(payload);
-    return res.status(201).json({ message: "Submission saved", id: docRef.id });
+    const created = await firestore().runTransaction(async (transaction) => {
+      const existing = await transaction.get(responseRef);
+      if (existing.exists) return false;
+      const responsesCollection = getResponses();
+      if (typeof responsesCollection.where === "function") {
+        const legacy = await transaction.get(
+          responsesCollection.where("surveyName", "==", surveyName).where("studentId", "==", studentId).limit(1)
+        );
+        if (!legacy.empty) return false;
+      }
+      transaction.create(responseRef, payload);
+      return true;
+    });
+    if (!created) return res.status(409).json({ error: "You have already completed this survey." });
+
+    return res.status(201).json({ message: "Submission saved", id: responseRef.id });
   } catch (err) {
-    console.error("submitSurvey:", err);
-    return res.status(500).json({ error: err.message });
+    console.error("submitSurvey failed");
+    return res.status(500).json({ error: "Failed to save survey submission" });
   }
 };
+const submitSurvey = createSubmitSurvey();
 
 
 /**
@@ -162,6 +180,7 @@ const getRawResponses = async (req, res) => {
 
 module.exports = {
     submitSurvey,
+    createSubmitSurvey,
     getAllSummaries,
     getSurveySummary,
     getRawResponses

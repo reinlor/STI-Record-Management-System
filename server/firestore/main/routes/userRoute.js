@@ -9,20 +9,23 @@ const {
   getUserByID,
   resetPassword,
   logoutUser,
-  getSessionUser
+  getSessionUser,
+  getAuditLog
 } = require("../controller/userController.js");
 
 const router = express.Router();
+const { requireAccountManagement, requireGuidanceRole } = require("../../../middleware/rbac");
 
 router.post("/authenticate", authenticateUser);
 router.post("/logout", logoutUser);
 router.use(authMiddleware);
 
-router.get("/", getUsers);                        // Get all users
-router.get("/get/:id", getUserByID);              // Get user by ID
-router.post("/create", addUser);                  // Add a user
-router.delete("/:id", deleteUser);                // Delete a user by ID
-router.put("/update/:uid", updateUser);           // Update a user by UID (changed param to uid + method to PUT)
+router.get("/", requireAccountManagement, getUsers);
+router.get("/get/:id", requireAccountManagement, getUserByID);
+router.post("/create", requireAccountManagement, addUser);
+router.delete("/:id", requireAccountManagement, deleteUser);
+router.put("/update/:uid", requireAccountManagement, updateUser);
 router.get("/me", getSessionUser);                // get user session
+router.get("/audit-log", requireGuidanceRole, getAuditLog);
 
 module.exports = router;

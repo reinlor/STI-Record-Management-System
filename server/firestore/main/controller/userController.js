@@ -1,6 +1,10 @@
 const { getUserCollection } = require("../models/userModel.js");
 const { admin } = require("../../../firebase");
 const myAdmin = require("firebase-admin");
+const { sendPasswordResetEmail } = require("../../../modules/email/emailController");
+const { createPasswordResetHandler } = require("../../../modules/email/passwordReset");
+const { canAssignRole, pickEditableUserFields } = require("../../../middleware/securityPolicy");
+const { invalidateUserRoleCache } = require("../../../authentication");
 
 const addAuditLog = async (processedBy, uid, position, action) => {
   try {
@@ -12,18 +16,31 @@ const addAuditLog = async (processedBy, uid, position, action) => {
       date: myAdmin.firestore.FieldValue.serverTimestamp()
     });
   } catch (error) {
-    console.error("Error adding audit log:", error);
+    console.error("Error adding audit log:", { name: error?.name, code: error?.code });
   }
 };
+
+async function safeRevokeRefreshTokens(uid) {
+  if (!uid) return;
+  try {
+    const auth = admin.auth();
+    if (typeof auth?.revokeRefreshTokens === "function") {
+      await auth.revokeRefreshTokens(uid);
+    }
+  } catch (error) {
+    console.error("Failed to revoke refresh tokens:", {
+      name: error?.name,
+      code: error?.code,
+    });
+  }
+}
 
 // Controller Function to retrieve all users
 const getUsers = async (req, res) => {
   try {
     const snapshot = await getUserCollection().get();
 
-    const users = snapshot.docs.map((doc) => ({
-      ...doc.data(),
-    }));
+    const users = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 
     res.status(200).send(users);
   } catch (error) {
@@ -34,7 +51,7 @@ const getUsers = async (req, res) => {
 // Controller function for retrieving teacher data by ID
 const getUserByID = async (req, res) => {
   try {
-    const { id } = req.params;
+    const id = req.params.uid || req.params.id;
     const userRef = getUserCollection().doc(id);
     const doc = await userRef.get();
 
@@ -60,12 +77,19 @@ const addUser = async (req, res) => {
   try {
     const {
       displayName, email, password, role, uid,
-      processedBy, processedUID, processedPosition, processedRole,
-      ...additionalUserData } = req.body;
+      } = req.body;
 
     if (!uid || !email || !password) {
       return res.status(400).json({ error: "Missing required fields: uid, email, and password." });
     }
+    if (!canAssignRole(req.user.role, role)) {
+      if (["Admin", "Super Admin"].includes(role) && req.user.role !== "Super Admin") {
+        return res.status(403).json({ error: "Only a Super Admin may assign privileged roles" });
+      }
+      return res.status(400).json({ error: "Invalid role" });
+    }
+
+    invalidateUserRoleCache(uid);
 
     const userRecord = await admin.auth().createUser({
       uid: uid,
@@ -89,7 +113,6 @@ const addUser = async (req, res) => {
         displayName: displayName,
         email: email,
         role: role,
-        ...additionalUserData,
       });
 
     res.status(201).json({
@@ -98,9 +121,7 @@ const addUser = async (req, res) => {
     });
 
     // Audit Log
-    if (processedRole === "Admin") {
-      await addAuditLog(processedBy, processedUID, processedPosition, "Added a new user");
-    }
+    await addAuditLog(req.user.name || req.user.email || req.user.uid, req.user.uid, req.user.role, "Added a new user");
   } catch (error) {
     console.error("Registration error:", error);
     res.status(500).json({ error: error.message });
@@ -111,27 +132,58 @@ const addUser = async (req, res) => {
 const updateUser = async (req, res) => {
   try {
     const { uid } = req.params;
-    const {processedBy, processedUID, processedPosition, processedRole, ...updates} = req.body;
-    message = `Updated a user with an ID of ${uid}`
+    const updates = pickEditableUserFields(req.body);
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "role") && req.user.role !== "Super Admin") {
+      return res.status(403).json({ error: "Only a Super Admin may change roles" });
+    }
+    if (updates.role && !canAssignRole(req.user.role, updates.role)) return res.status(400).json({ error: "Invalid role" });
+    let message = `Updated a user with an ID of ${uid}`;
 
     if (!updates || Object.keys(updates).length === 0) {
       return res.status(400).json({ error: "No update data provided" });
     }
     const studentRef = getUserCollection().doc(uid);
-
-    if (updates.isArchived) {
-      await admin.auth().updateUser(uid, { disabled: true });
-      message += " (Archived)"
-    } else {
-      await admin.auth().updateUser(uid, { disabled: false });
-    }
-
     const doc = await studentRef.get();
-    if (!doc.exists) {
-      return res.status(404).json({ error: "Student not found" });
+    if (!doc.exists) return res.status(404).json({ error: "Student not found" });
+    const priorData = doc.data() || {};
+    if (Object.prototype.hasOwnProperty.call(updates, "email") && !canAssignRole(req.user.role, priorData.role)) {
+      return res.status(403).json({ error: "Only a Super Admin may change this user's email" });
+    }
+    invalidateUserRoleCache(uid);
+
+    const authUpdates = {};
+    if (Object.prototype.hasOwnProperty.call(updates, "isArchived")) authUpdates.disabled = Boolean(updates.isArchived);
+    if (updates.displayName) authUpdates.displayName = updates.displayName;
+    if (updates.email) authUpdates.email = updates.email;
+    let authUpdated = false;
+    const previousAuth = {};
+    if (Object.keys(authUpdates).length) {
+      const authUser = typeof admin.auth().getUser === "function" ? await admin.auth().getUser(uid) : priorData;
+      for (const key of Object.keys(authUpdates)) previousAuth[key] = authUser[key];
+      await admin.auth().updateUser(uid, authUpdates);
+      authUpdated = true;
+    }
+    if (updates.isArchived) message += " (Archived)";
+
+    const previousRole = doc.data()?.role;
+    try {
+      await studentRef.set(updates, { merge: true });
+    } catch (writeError) {
+      if (authUpdated) {
+        try {
+          const rollback = Object.fromEntries(Object.entries(previousAuth).filter(([, value]) => value !== undefined));
+          await admin.auth().updateUser(uid, rollback);
+        } catch (rollbackError) {
+          console.error("Auth rollback failed", { uid, code: rollbackError?.code, step: "restore-auth-after-firestore-failure" });
+        }
+      }
+      throw writeError;
     }
 
-    await studentRef.set(updates, { merge: true });
+    if (Object.prototype.hasOwnProperty.call(updates, "role") && updates.role !== previousRole) {
+      invalidateUserRoleCache(uid);
+      await safeRevokeRefreshTokens(uid);
+    }
 
     res.status(200).json({
       message: "Student updated successfully",
@@ -139,9 +191,7 @@ const updateUser = async (req, res) => {
       updates: updates,
     });
     // Audit Log
-    if (processedRole === "Admin") {
-      await addAuditLog(processedBy, processedUID, processedPosition, message);
-    }
+    await addAuditLog(req.user.name || req.user.email || req.user.uid, req.user.uid, req.user.role, message);
   } catch (error) {
     console.error("Update error:", error);
     res.status(500).json({ error: error.message });
@@ -151,7 +201,8 @@ const updateUser = async (req, res) => {
 // Controller Function to delete user
 const deleteUser = async (req, res) => {
   try {
-    const { id } = req.params;
+    const id = req.params.uid || req.params.id;
+    invalidateUserRoleCache(id);
     const userDocRef = getUserCollection().doc(id);
     const userDoc = await userDocRef.get();
 
@@ -159,14 +210,21 @@ const deleteUser = async (req, res) => {
       return res.status(404).send({ error: "User not found" });
     }
 
-    const { _id } = userDoc.data();
+    const targetRole = userDoc.data()?.role;
+    if (!canAssignRole(req.user?.role, targetRole)) {
+      return res.status(403).json({ error: "Insufficient permissions" });
+    }
 
-    if (!_id) {
+    const { uid } = userDoc.data();
+
+    if (!uid) {
       return res.status(400).send({ error: "UID missing in user document" });
     }
 
+    await safeRevokeRefreshTokens(uid);
+
     try {
-      await admin.auth().deleteUser(_id);
+      await admin.auth().deleteUser(uid);
     } catch (authError) {
       if (authError.code !== "auth/user-not-found") {
         throw authError;
@@ -260,28 +318,40 @@ const getSessionUser = async (req, res) => {
       return res.status(404).json({ error: "User not found" });
     }
 
-    return res.status(200).json({ user: userDoc.data() });
+    const userData = userDoc.data() || {};
+    const role = req.user?.role || userData.role;
+    return res.status(200).json({
+      user: {
+        ...userData,
+        uid,
+        ...(role ? { role } : {}),
+      },
+    });
   } catch (error) {
     console.error("Session check error:", error);
     return res.status(401).json({ error: "Unauthorized - Invalid/expired cookie" });
   }
 };
 
-
-const resetPassword = async (req, res) => {
-  const { email } = req.body;
-  if (!email) {
-    return res.status(400).json({ error: "Email is required" });
-  }
-
+const getAuditLog = async (_req, res) => {
   try {
-    const link = await admin.auth().generatePasswordResetLink(email);
-    res.status(200).json(link);
+    const snapshot = await myAdmin.firestore()
+      .collection("auditLog")
+      .orderBy("date", "desc")
+      .get();
+    const entries = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    return res.status(200).json(entries);
   } catch (error) {
-    console.error("Error sending password reset link:", error);
-    res.status(500).json({ error: "Failed to send password reset link" });
+    console.error("Error fetching audit log:", error);
+    return res.status(500).json({ error: "Failed to fetch audit log" });
   }
 };
+
+
+const resetPassword = createPasswordResetHandler({
+  generateLink: (email) => admin.auth().generatePasswordResetLink(email),
+  deliver: sendPasswordResetEmail,
+});
 
 module.exports = {
   getUsers,
@@ -293,5 +363,6 @@ module.exports = {
   getUserByID,
   resetPassword,
   logoutUser,
-  getSessionUser
+  getSessionUser,
+  getAuditLog
 };

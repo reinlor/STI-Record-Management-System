@@ -24,3 +24,7 @@ dist-ssr
 *.sw?
 .env.local
 .env
+
+# Firebase emulator debug logs
+firestore-debug.log
+*-debug.log
